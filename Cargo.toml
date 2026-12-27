@@ -1,0 +1,17 @@
+[package]
+name = "noa"
+version = "0.1.0"
+edition = "2021"
+default-run = "noac"
+
+[lib]
+name = "noa"
+path = "src/lib.rs"
+
+[[bin]]
+name = "noa"
+path = "src/main.rs"
+
+[[bin]]
+name = "noac"
+path = "src/bin/noac.rs"

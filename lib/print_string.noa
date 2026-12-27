@@ -1,0 +1,5 @@
+extern "C" fn printf(format: string, ...) -> i32;
+
+pub fn print(first: string, second: string, third: string) {
+    printf("%s%s%s", first, second, third);
+}

@@ -1,0 +1,144 @@
+// App de reloj de arena con cuenta atrás de 30 segundos.
+import Lib::zgx;
+import Lib::time;
+import Lib::print;
+import Lib::Str;
+import Lib::str::concat;
+
+fn drawHUD(window: string) -> i64 {
+    if zgx.label(window, "RELOJ DE ARENA", 92, 28) == 0 {
+        return 0;
+    }
+    var hourglass: i64 = zgx.hourglass(window, 66, 50, 250, 270);
+    if hourglass == 0 {
+        return 0;
+    }
+    if zgx.label(window, "Tiempo restante", 474, 68) == 0 {
+        return 0;
+    }
+    return hourglass;
+}
+
+fn formatTime(seconds: i64) -> string {
+    var minutes: i64 = seconds / 60;
+    var secondsPart: i64 = seconds - minutes * 60;
+    var mut text: string = "";
+    if minutes < 10 {
+        text = concat(text, "0");
+    }
+    text = concat(text, Str(minutes));
+    text = concat(text, ":");
+    if secondsPart < 10 {
+        text = concat(text, "0");
+    }
+    text = concat(text, Str(secondsPart));
+    return concat(text, ".0");
+}
+
+fn updateHUD(window: string, hourglass: i64, timerLabel: i64, statusLabel: i64,
+             remaining: i64, paused: bool) -> bool {
+    if zgx.set_hourglass(window, hourglass, remaining, 30) == 0 {
+        return false;
+    }
+    if zgx.set_label(window, timerLabel, formatTime(remaining)) == 0 {
+        return false;
+    }
+
+    var mut status: string = "En marcha";
+    if paused {
+        status = "Pausado";
+    }
+    if remaining == 0 {
+        status = "Terminado";
+    }
+    return zgx.set_label(window, statusLabel, status) != 0;
+}
+
+fn main() {
+    var window: string = zgx.window("Reloj de arena", 760, 340);
+    if not zgx.is_open(window) {
+        print(zgx.last_error(), "\n");
+        return;
+    }
+
+    var hourglass: i64 = drawHUD(window);
+    if hourglass == 0 {
+        print(zgx.last_error(), "\n");
+        zgx.close(window);
+        return;
+    }
+
+    var timerLabel: i64 = zgx.label_sized(window, "00:30.0", 426, 104, 48);
+    if timerLabel == 0 {
+        print(zgx.last_error(), "\n");
+        zgx.close(window);
+        return;
+    }
+
+    var statusLabel: i64 = zgx.label(window, "En marcha", 490, 166);
+    if statusLabel == 0 {
+        print(zgx.last_error(), "\n");
+        zgx.close(window);
+        return;
+    }
+
+    var pauseButton: i64 = zgx.button(window, "Pausar", 410, 218, 140, 44);
+    if pauseButton == 0 {
+        print(zgx.last_error(), "\n");
+        zgx.close(window);
+        return;
+    }
+
+    var resumeButton: i64 = zgx.button(window, "Reanudar", 570, 218, 140, 44);
+    if resumeButton == 0 {
+        print(zgx.last_error(), "\n");
+        zgx.close(window);
+        return;
+    }
+
+    var mut remaining: i64 = 30;
+    var mut paused: bool = false;
+    var mut lastTick: i64 = time.NowMs();
+    if not updateHUD(window, hourglass, timerLabel, statusLabel, remaining, paused) {
+        print(zgx.last_error(), "\n");
+        zgx.close(window);
+        return;
+    }
+
+    while zgx.is_open(window) {
+        var event: i64 = zgx.poll(window);
+        if event == -1 {
+            break;
+        }
+
+        var mut needsUpdate: bool = false;
+        if event == pauseButton and not paused {
+            paused = true;
+            needsUpdate = true;
+        }
+        if event == resumeButton and paused {
+            paused = false;
+            lastTick = time.NowMs();
+            needsUpdate = true;
+        }
+
+        var now: i64 = time.NowMs();
+        if not paused and remaining > 0 and now - lastTick >= 1000 {
+            var elapsed: i64 = (now - lastTick) / 1000;
+            if elapsed >= remaining {
+                remaining = 0;
+            } else {
+                remaining = remaining - elapsed;
+            }
+            lastTick = lastTick + elapsed * 1000;
+            needsUpdate = true;
+        }
+
+        if needsUpdate and not updateHUD(window, hourglass, timerLabel, statusLabel,
+                                         remaining, paused) {
+            print(zgx.last_error(), "\n");
+            break;
+        }
+    }
+    zgx.close(window);
+}

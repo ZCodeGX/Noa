@@ -1,0 +1,221 @@
+MAPA DEL PROYECTO Noa — guía de navegación para IA (ahorra lecturas)
+=====================================================================
+Úsalo ANTES de leer cualquier archivo. Los números de línea son del árbol
+de trabajo actual; si cambian, verifica con `grep -n "patron" archivo`.
+Regla: buscar con grep/Glob primero, leer solo el rango necesario.
+
+Cadena de compilación (orden estricto, ver src/commands/common.rs:254 `build`)
+-------------------------------------------------------------------------------
+1. Lexer            src/lexer/lexer.rs
+2. Parser (AST)     src/parser/parser.rs + ast.rs
+3. Imports locales  src/commands/common.rs:467  resolve_local_imports
+4. Imports Lib::    src/commands/common.rs:879  resolve_standard_library_imports_from
+5. Soporte backend  src/llvm/ir_generator.rs:30 validate_supported
+6. Semántica/tipos  src/semantic/semantic.rs:20 SemanticAnalyzer::analyze
+7. noaDO (ownership) src/naodo/naodo.rs:33      NaodoChecker::check_program
+8. Verif. matemática src/verifier/math_verifier.rs:29 MathVerifier::verify_program
+9. Bajada a NC      src/nc/ir.rs:137           NCLowerer::lower
+10. Optimización NC src/commands/common.rs:1895 optimize_nc
+11. NC → LLVM IR    src/llvm/ir_generator.rs:284 LLVMGenerator::generate_nc
+12. clang           src/commands/common.rs:375  invocación de clang
+Flags que saltan pasos: --no-sema, --no-naodo, --no-verify, --no-nc, --force
+(hilos de error: CliError en src/errors.rs con constructores syntax/ty/module/
+ownership/verify/backend/link/config/io/cli — sin códigos numéricos E0xxx).
+
+ESTRUCTURA DE ARCHIVOS RUST (src/) con líneas clave
+----------------------------------------------------
+src/lib.rs (9)               — declara los módulos: commands, errors, lexer,
+                               llvm, naodo, nc, parser, semantic, verifier
+src/main.rs (3)              — bin `noa` → commands::run_cli
+src/bin/noac.rs (3)          — bin `noac` (default-run) → mismo CLI
+src/errors.rs (169)          — ErrorKind:12 (enum con nombres), CliError:60,
+                               constructores:73-109, render:114, print_warning:153,
+                               print_success:163
+
+src/commands/mod.rs (93)     — dispatch:7, dispatch_cli:45, run_cli:57, print_help:65
+src/commands/build.rs (35)   — run:3 (build)
+src/commands/run.rs (44)     — run:5 (build + ejecuta binario)
+src/commands/common.rs (2513) — NÚCLEO del pipeline:
+  BuildOptions:22, ExternalLibrary:45, FileConfig:53, DependencyBuilder:70,
+  BuildArtifacts:79, parse_build_like_args:87, build:259 (pipeline completo),
+  link_binary:409 (clang; None con --ll-only), build_from_nc:477 (.nc directo),
+  resolve_local_imports:549, load_local_module:587, LibUnit:648,
+  parse_lib_unit:659, lib_unit_key:705, LibLoader:713 (register:732,
+  load_request:767, load_file_family:817), detect_lib_import_cycles:928,
+  resolve_standard_library_imports_from:961, rewrite_lib_calls:1281,
+  expr_type:1292, rewrite_function_calls:1672, load_config:1791,
+  find_project_config:1800, parse_simple_toml:1809, optimize_nc:1978,
+  mod tests:2029 (tests unitarios de imports/config/optimización)
+
+src/lexer/mod.rs (5)         — lexer, token
+src/lexer/lexer.rs (250)     — Lexer:3, new:11, next_token:40,
+  skip_whitespace_and_comments:132, read_identifier:168, read_number:177,
+  read_string:192, read_format_string:222
+src/lexer/token.rs (142)     — Token:2 (enum), lookup_keyword:95
+
+src/parser/mod.rs (6)        — ast, parser
+src/parser/ast.rs (273)      — Program:7, ModuleItem:13, Declaration:20,
+  FunctionDecl:29, Parameter:43, MemoryModifier:51 (own/borrow/bmut),
+  Contracts:59, VarDecl:66, StructDecl:75, EnumDecl:90, ImportStmt:104,
+  Type:116, Statement:130, IfStmt:147, WhileStmt:156, ForStmt:163,
+  MatchStmt:172, Pattern:186, Expression:201, Literal:243,
+  BinaryOperator:251, UnaryOperator:270
+src/parser/parser.rs (1011)  — Parser:6, new:13, parse_program:41,
+  parse_module_item:56, parse_import:69, parse_declaration:104,
+  parse_function_decl:125, parse_contracts:230, parse_var_decl:250,
+  parse_struct_decl:286, parse_enum_decl:320, parse_type:360,
+  parse_block:378, parse_statement:392, parse_if_stmt:461,
+  parse_while_stmt:496, parse_for_stmt:506, parse_match_stmt:529,
+  parse_pattern:551, parse_expression:612 (climbing: assignment:616,
+  logical_or:630, logical_and:646, equality:662, relational:683,
+  additive:707, multiplicative:728, unary:750, postfix:772, primary:842),
+  parse_format_string:920, parse_argument_list:982
+
+src/semantic/mod.rs (7)      — semantic, symbol_table, type_checker
+src/semantic/semantic.rs (687) — SemanticAnalyzer:7, analyze:20,
+  register_declaration:34, verify_declaration:90, verify_function:144,
+  verify_contracts:175, verify_statement:239 (bucle grande),
+  verify_var_decl:608, mod tests:655
+src/semantic/symbol_table.rs (98) — Symbol:8, Scope:28 (new_child:41,
+  define:48, lookup:56), SymbolTable:69 (enter_scope:80, exit_scope:85)
+src/semantic/type_checker.rs (480) — TypeChecker:6, check_expression:16,
+  check_literal:129, check_binary_op:145, check_unary_op:204,
+  check_function_call:224, check_struct_init:316, check_enum_init:366,
+  check_field_access:403, is_numeric:426
+
+src/naodo/mod.rs (7)         — borrow_checker, naodo, ownership
+src/naodo/naodo.rs (622)     — NaodoChecker:10, check_program:33,
+  check_function:68, check_statement:103, check_var_decl:241,
+  check_assignment:271, check_expression:290, check_scope_cleanup:417,
+  check_scoped_block:433, transfer_aggregate_resources:455,
+  reject_loop_entry_move:477, merge_ownership_paths:492,
+  merge_borrow_paths:532, is_copy_type:548, mod tests:556
+src/naodo/ownership.rs (168) — ResourceState:7, Resource:20, OwnershipTracker:28
+  (enter_scope:38, create_resource:61, move_resource:79, drop_resource:124)
+src/naodo/borrow_checker.rs (160) — BorrowType:8, ActiveBorrow:15,
+  BorrowChecker:23 (borrow_immutable:35, borrow_mutable:78, release_scope:119,
+  release_borrow:126)
+
+src/nc/mod.rs (9)            — generator, instructions, ir, parse
+src/nc/ir.rs (1374)          — NCProgram:5, NCFunction:12, NCOp:24,
+  NCLowerer:120, lower:137, lower_function:212, lower_statement:273,
+  lower_if:349, lower_while:396, lower_for:420, lower_match:489,
+  lower_expression:664, lower_expression_as:960, expression_type:976,
+  NCProgram::to_text:1086 (formato .nc lossless), instruction_text:1170
+src/nc/parse.rs (1064)       — NcParseError:18, parse_nc_text:39
+  (texto .nc → NCProgram; usado por build_from_nc), mod tests:939
+  (roundtrip con generate_nc, errores con línea)
+src/nc/generator.rs (552)    — NCGenerator:6 (generación textual alternativa;
+  el pipeline usa NCLowerer, no esta clase)
+src/nc/instructions.rs (182) — NCInstruction:5 (enum), to_string:108
+
+src/llvm/mod.rs (5)          — ir_generator
+src/llvm/ir_generator.rs (2371) — FnSig:7, LLVMGenerator:14,
+  validate_supported:30 (entrada del backend), validate_struct_layouts:89,
+  validate_statements:133, validate_expression:228, generate_nc:284
+  (NC→LLVM, usa casi todo el archivo), new:1123, generate:1141
+  (AST directo→LLVM, ruta legacy), generate_function:1247,
+  generate_block:1326, gen_expression:1549, emit_checked_integer_operation:1946,
+  gen_short_circuit_expression:2048, emit_panic_if:2093, emit:2119,
+  new_temp:2128, new_label:2134, type_to_llvm:2165, cast_instruction:2176,
+  integer_width:2213, collect_string_literals:2223
+
+src/verifier/mod.rs (5)      — math_verifier
+src/verifier/math_verifier.rs (514) — SymbolicValue:8, MathVerifier:22,
+  verify_program:29, verify_function:52, simulate_block:85,
+  verify_while_loop:149 (heurística de terminación), evaluate_expr:259,
+  verify_postcondition:317, is_unit_counter_update:348
+
+BIBLIOTECA ESTÁNDAR lib/ (Noa + runtime C)
+-------------------------------------------
+Convención: cada función vive en su propio archivo `lib/<nombre>.noa`;
+los paquetes usan `lib/<paquete>/mod.noa` (fachada) + un archivo por
+función. El runtime C va en `lib/<paquete>/_<paquete>.c` (prefijo `noa_`).
+Import: `import Lib::<segmentos>;` → resuelve a lib/<segmentos>.noa o
+lib/<segmentos>/mod.noa (ver LibLoader::load_request common.rs:685).
+
+Fichero de conversión/impresión:
+  lib/print.noa               print(...) (print primitivo variádico)
+  lib/print_string.noa        print(string, string, string)
+  lib/len.noa                 len(text)
+  lib/free.noa                free(ptr) [extern noa_free → lib/_alloc.c]
+  lib/abs.noa abs(i64) | lib/abs_float.noa abs(float)
+  lib/max.noa max(i64) | lib/max_float.noa max(float)
+  lib/min.noa min(i64) | lib/min_float.noa min(float)
+  Conversiones PascalCase (sobrecarga por tipo, familia de variantes):
+    lib/Str.noa Str(string) | Str_i32.noa | Str_i64.noa | Str_u32.noa |
+    Str_u64.noa | Str_float.noa | Str_bool.noa
+    lib/Int.noa Int(string) | Int_bool.noa | Int_float.noa
+    lib/Float.noa Float(string) | Float_bool.noa | Float_i64.noa
+    lib/Bool.noa Bool(string) | Bool_i64.noa | Bool_float.noa
+
+Paquete Lib::list (lib/list/): mod.noa fachada (new/push/get/set/size/destroy)
+  + list_new/list_push/list_get/list_set/list_size/list_destroy.noa
+  → runtime lib/list/_list.c (noa_list_push, …)
+Paquete Lib::dict (lib/dict/): mod.noa (new/set/get/has/remove/size/destroy)
+  + dict_*.noa → runtime lib/dict/_dict.c
+Paquete Lib::str (lib/str/): concat, contains, ends_with, index_of, lower,
+  ord, repeat, replace, reverse, starts_with, substr, trim, upper
+  → runtime lib/str/_bytes.c (noa_str_byte, noa_str_set) + libc
+Paquete Lib::io (lib/io/): mod.noa, input, read_line, read_text, write_text
+  → runtime lib/io/_io.c
+Paquete Lib::math (lib/math/): ceil, clamp, e, floor, pi, pow, round, sqrt
+  + trig/{sin,cos,tan} → runtime lib/math/_math.c (enlaza -lm)
+Paquete Lib::json (lib/json/): mod.noa (parse/type_of/size) + json_at,
+  json_bool, json_field, json_free, json_number, json_parse, json_size,
+  json_string, json_stringify, json_type → runtime lib/json/_json.c
+Paquete Lib::sys (lib/sys/mod.noa): arg, argc, chdir, cmd, cwd, exists,
+  exit, getenv, hostname, is_dir, mkdir, os, pid, rm, setenv, unsetenv
+  → runtime lib/sys/_sys.c
+Paquete Lib::time (lib/time/mod.noa): NowSeconds, NowMs, Sleep
+  → runtime lib/time/_time.c
+Paquete Lib::zgx (lib/zgx/mod.noa): version, window, label, label_sized,
+  set_label, hourglass, set_hourglass, button, poll, render, is_open,
+  set_title, close, last_error → runtime lib/zgx/_zgx.c (requiere SDL2/SDL2_ttf)
+
+TESTS Y VERIFICACIÓN
+--------------------
+tests/language.rs (37 tests #[test]) — TestProject (líneas 12-46: new,
+  compile, write_file, binary) compila con bin `noa`; helpers analyze:48,
+  rust_token_signature:125, token_kind_name:147. Tests E2E y de paridad
+  con el frontend autoalojado en noa/src/*.noa.
+tests/security_memory.py (44 líneas) — sondas de regresión de memoria;
+  corre `cargo build --bin noa` antes (ver .github/workflows/ci.yml).
+tests/App/time.noa — programa de ejemplo.
+Unidades: mod tests dentro de src/commands/common.rs:1946,
+src/semantic/semantic.rs:655, src/naodo/naodo.rs:556.
+
+Comandos de verificación (obligatorios tras tocar código):
+  cargo build && cargo test
+  python3 tests/security_memory.py
+Test concreto: cargo test --test language <filtro>
+CI: .github/workflows/ci.yml (clang, libsdl2-dev, libsdl2-ttf-dev).
+
+DOCS, WIKI, LOG E INFORMES (todo dentro de docs/)
+---------------------------------------------------
+docs/      — manual de usuario EN ESPAÑOL:
+  GUIA_NOA.md guía completa de entrada (19 secciones, ejemplos compilados)
+  README.md índice + cadena de compilación + uso rápido
+  REFERENCIA.md  tipos, sintaxis, operadores, contratos, imports, FFI
+  GUIAS.md       instalación, primer programa, CLI/noa.toml, Lib::, C, tests
+  LIMITACIONES.md errores habituales, cobertura incompleta, reportes
+  (sin noa.bnf ni examples/: no existen; no enlazarlos)
+docs/wiki/  — wiki colectiva (NO duplica el manual):
+  README.md índice+convenciones | plantilla.md | conceptos/ guias/ arquitectura/
+  lib/ catálogo de bibliotecas estándar: índice + carpeta/README/artículos
+  (cada sección con su README y tabla de artículos)
+docs/log/   — bitácora: un .md por sesión o bug
+  README.md con plantilla; nombres AAAA-MM-DD-<titulo>.md / -bug-<titulo>.md
+docs/reports/ — informes formales de IA (revisión, bug, estado):
+  README.md con plantilla | INFORME_PRUEBAS.md | INFORME_TECNICO.md
+  (al terminar un parche, escribir aquí)
+
+OTROS
+-----
+noa/       — frontend autoalojado en Noa (noa/src/lexer.noa, parser.noa,
+             lexer_dump.noa); ver noa/README.md
+editors/vscode — extensión
+benchmarks/ — compare_languages.py
+noa.toml   — manifiesto opcional [build] target_dir/output/opt/nc_opt/
+             emit_nc/emit_ll/keep_temps/ll_only + [dependencies.ID]
+NO leer: target/, .git/, noa.zip

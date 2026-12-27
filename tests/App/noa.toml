@@ -1,0 +1,7 @@
+[build]
+target_dir = "target"
+output = "bin/aplicacion"
+opt = 2
+nc_opt = 1
+keep_temps = true
+
