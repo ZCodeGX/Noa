@@ -1,0 +1,5 @@
+import Lib::print;
+
+pub fn saludo(message:string) {
+    print(f"Hola {message}\n");
+}

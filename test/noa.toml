@@ -1,0 +1,12 @@
+[build]
+output_dir = "target"
+opt = 2
+nc_opt = 1
+
+[package]
+name = "hola"
+version = "0.1.0"
+
+[[bin]]
+name = "hola"
+path = "src/main.noa"

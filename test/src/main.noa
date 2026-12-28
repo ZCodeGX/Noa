@@ -1,0 +1,7 @@
+import Lib::print;
+import saludo;
+
+fn main() {
+    saludo("mundo");
+    print("Hola, mundo!\n");
+}
