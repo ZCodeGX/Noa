@@ -1,0 +1,25 @@
+import Lib::free;
+import Lib::len;
+import Lib::str::ends_with;
+import Lib::str::starts_with;
+import Lib::str::substr;
+import Lib::str::trim;
+
+pub fn strip_quotes(borrow raw: string) -> string {
+    var value: string = trim(raw);
+    var size: i64 = len(value);
+    if size < 2 {
+        return value;
+    }
+
+    var double_quoted: bool = starts_with(value, "\"") and
+        ends_with(value, "\"");
+    var single_quoted: bool = starts_with(value, "'") and
+        ends_with(value, "'");
+    if double_quoted or single_quoted {
+        var unquoted: string = substr(value, 1, size - 2);
+        free(value);
+        return unquoted;
+    }
+    return value;
+}

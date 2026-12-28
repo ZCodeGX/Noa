@@ -1,0 +1,11 @@
+import Lib::list;
+import Lib::print;
+
+fn main() {
+    var mut names: string = list.new();
+    list.push(names, "Ada");
+    list.push(names, "Grace");
+
+    print("cantidad=", list.size(names), " segundo=", list.get(names, 1), "\n");
+    list.destroy(names);
+}

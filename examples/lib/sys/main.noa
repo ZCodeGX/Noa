@@ -1,0 +1,13 @@
+import Lib::free;
+import Lib::print;
+import Lib::sys;
+
+fn main() {
+    var directory: string = sys.cwd();
+    var operating_system: string = sys.os();
+
+    print("cwd=", directory, " SO=", operating_system, " PID=", sys.pid(), "\n");
+
+    free(directory);
+    free(operating_system);
+}

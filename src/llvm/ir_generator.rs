@@ -11,6 +11,20 @@ struct FnSig {
     is_variadic: bool,
 }
 
+fn is_prelude_strcmp<T: AsRef<str>>(
+    name: &str,
+    ret: &str,
+    params: &[T],
+    is_variadic: bool,
+) -> bool {
+    name == "strcmp"
+        && ret == "i32"
+        && !is_variadic
+        && params.len() == 2
+        && params[0].as_ref() == "i8*"
+        && params[1].as_ref() == "i8*"
+}
+
 pub struct LLVMGenerator {
     pub output: Vec<String>,
     pub temp_counter: usize,
@@ -25,6 +39,7 @@ pub struct LLVMGenerator {
     string_literals: HashMap<String, (String, usize)>,
     string_literal_order: Vec<String>,
     current_block: Option<String>,
+    library_mode: bool,
 }
 
 pub fn validate_supported(program: &Program) -> Result<(), String> {
@@ -56,6 +71,11 @@ pub fn validate_supported(program: &Program) -> Result<(), String> {
             }
             ModuleItem::Declaration(Declaration::Variable(_)) => {
                 return Err("variables globales todavía no están implementadas en LLVM".to_string());
+            }
+            ModuleItem::Declaration(Declaration::Constant(_)) => {
+                return Err(
+                    "las constantes de módulo deben resolverse durante la compilación".to_string(),
+                );
             }
             ModuleItem::Declaration(Declaration::Struct(_)) => {}
             ModuleItem::Declaration(Declaration::Enum(enumeration)) => {
@@ -360,7 +380,11 @@ impl LLVMGenerator {
         self.emit("declare {i32, i1} @llvm.usub.with.overflow.i32(i32, i32)");
         self.emit("declare {i32, i1} @llvm.umul.with.overflow.i32(i32, i32)");
         self.emit("@.str.panic_format = private unnamed_addr constant [4 x i8] c\"%s\\0A\\00\"");
-        self.emit("define void @noa_panic(i8* %msg) {");
+        let panic_linkage = if self.library_mode { "internal " } else { "" };
+        self.emit(format!(
+            "define {}void @noa_panic(i8* %msg) {{",
+            panic_linkage
+        ));
         self.emit("entry:");
         self.emit("  call i32 @fflush(i8* null)");
         self.emit("  call i32 (i32, i8*, ...) @dprintf(i32 2, i8* getelementptr inbounds ([4 x i8], [4 x i8]* @.str.panic_format, i32 0, i32 0), i8* %msg)");
@@ -406,7 +430,9 @@ impl LLVMGenerator {
                 } else {
                     format!("({})", arg_tys.join(", "))
                 };
-                self.emit(format!("declare {} @{}{}", ret, function.name, sig));
+                if !is_prelude_strcmp(&function.name, &ret, &arg_tys, function.is_variadic) {
+                    self.emit(format!("declare {} @{}{}", ret, function.name, sig));
+                }
                 continue;
             }
             self.var_pointers.clear();
@@ -418,9 +444,14 @@ impl LLVMGenerator {
             } else {
                 &ret
             };
+            let linkage = if self.library_mode && function.abi.as_deref() != Some("C") {
+                "internal "
+            } else {
+                ""
+            };
             self.emit(format!(
-                "define {} @{}({}) {{",
-                llvm_ret, function.name, params
+                "define {}{} @{}({}) {{",
+                linkage, llvm_ret, function.name, params
             ));
             self.emit("entry:");
             for (name, ty) in function
@@ -1135,7 +1166,12 @@ impl LLVMGenerator {
             string_literals: HashMap::new(),
             string_literal_order: Vec::new(),
             current_block: None,
+            library_mode: false,
         }
+    }
+
+    pub fn set_library_mode(&mut self, enabled: bool) {
+        self.library_mode = enabled;
     }
 
     pub fn generate(&mut self, program: &Program) -> String {
@@ -1217,7 +1253,8 @@ impl LLVMGenerator {
                         is_variadic: func.is_variadic,
                     },
                 );
-                if func.is_extern {
+                if func.is_extern && !is_prelude_strcmp(&func.name, &ret, &params, func.is_variadic)
+                {
                     let mut declaration_params = params.clone();
                     if func.is_variadic {
                         declaration_params.push("...".to_string());
@@ -1376,7 +1413,7 @@ impl LLVMGenerator {
                         ));
                     }
                 }
-                Statement::Assignment { target, value } => {
+                Statement::Assignment { target, value, .. } => {
                     if let Some(ptr) = self.var_pointers.get(target).cloned() {
                         let val_reg = self.gen_expression(value);
                         let llvm_type = self

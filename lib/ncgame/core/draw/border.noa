@@ -1,0 +1,8 @@
+import Lib::ncgame::core::draw::rect;
+
+pub fn border(
+    x: i64, y: i64, width: i64, height: i64,
+    r: i64, g: i64, b: i64
+) {
+    rect(x, y, width, height, r, g, b, false);
+}

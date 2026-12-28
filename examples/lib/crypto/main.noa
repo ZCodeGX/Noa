@@ -1,0 +1,10 @@
+import Lib::crypto;
+import Lib::free;
+import Lib::print;
+
+fn main() {
+    var digest: string = crypto.sha256_hex("Noa");
+    print("SHA-256: ", digest, "\n");
+    print("coincide consigo mismo: ", crypto.ct_eq(digest, digest), "\n");
+    free(digest);
+}

@@ -1,0 +1,5 @@
+extern "C" fn noa_crypto_ct_eq_string(a: string, b: string) -> bool;
+
+pub fn ct_eq(borrow a: string, borrow b: string) -> bool {
+    return noa_crypto_ct_eq_string(a, b);
+}

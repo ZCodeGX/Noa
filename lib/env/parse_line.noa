@@ -1,0 +1,41 @@
+import Lib::dict::dict_set;
+import Lib::env::strip_quotes;
+import Lib::free;
+import Lib::len;
+import Lib::str::index_of;
+import Lib::str::starts_with;
+import Lib::str::substr;
+import Lib::str::trim;
+
+pub fn parse_line(borrow table: string, borrow raw_line: string) {
+    var line: string = trim(raw_line);
+    if (line == "") or starts_with(line, "#") {
+        free(line);
+        return;
+    }
+
+    var separator: i64 = index_of(line, "=");
+    if separator <= 0 {
+        free(line);
+        return;
+    }
+
+    var key_source: string = substr(line, 0, separator);
+    var key: string = trim(key_source);
+    var value_start: i64 = separator + 1;
+    var value_source: string = substr(
+        line,
+        value_start,
+        len(line) - value_start
+    );
+    var value: string = strip_quotes(value_source);
+    if key == "" {
+        free(key);
+        free(value);
+    } else {
+        dict_set(table, key, value);
+    }
+    free(key_source);
+    free(value_source);
+    free(line);
+}

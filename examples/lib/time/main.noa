@@ -1,0 +1,8 @@
+import Lib::print;
+import Lib::time;
+
+fn main() {
+    var started: i64 = time.NowMs();
+    time.Sleep(10);
+    print("transcurridos=", time.NowMs() - started, " ms\n");
+}

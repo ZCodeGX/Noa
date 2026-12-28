@@ -7,6 +7,9 @@ use crate::parser::ast::*;
 pub struct SemanticAnalyzer {
     pub symbols: SymbolTable,
     current_return_type: Option<Type>,
+    /// Posición (línea, columna) de la sentencia/declaración que se está
+    /// verificando; se usa para localizar el error en el código fuente.
+    current_pos: Option<(usize, usize)>,
 }
 
 impl SemanticAnalyzer {
@@ -14,7 +17,13 @@ impl SemanticAnalyzer {
         SemanticAnalyzer {
             symbols: SymbolTable::new(),
             current_return_type: None,
+            current_pos: None,
         }
+    }
+
+    /// Posición de la sentencia/declaración en curso al fallar la verificación.
+    pub fn current_position(&self) -> Option<(usize, usize)> {
+        self.current_pos
     }
 
     pub fn analyze(&mut self, program: &Program) -> Result<(), String> {
@@ -32,6 +41,9 @@ impl SemanticAnalyzer {
     }
 
     fn register_declaration(&mut self, item: &ModuleItem) -> Result<(), String> {
+        if let ModuleItem::Declaration(decl) = item {
+            self.current_pos = Some(decl.position());
+        }
         match item {
             ModuleItem::Declaration(decl) => match decl {
                 Declaration::Function(func) => {
@@ -79,6 +91,7 @@ impl SemanticAnalyzer {
                 Declaration::Variable(_) => {
                     // Variables globales: se verifican en segunda pasada
                 }
+                Declaration::Constant(_) => {}
             },
             ModuleItem::Import(_) => {
                 // Las importaciones se manejarán cuando implementemos módulos
@@ -88,10 +101,23 @@ impl SemanticAnalyzer {
     }
 
     fn verify_declaration(&mut self, item: &ModuleItem) -> Result<(), String> {
+        let saved = self.current_pos;
+        if let ModuleItem::Declaration(decl) = item {
+            self.current_pos = Some(decl.position());
+        }
+        let result = self.verify_declaration_inner(item);
+        if result.is_ok() {
+            self.current_pos = saved;
+        }
+        result
+    }
+
+    fn verify_declaration_inner(&mut self, item: &ModuleItem) -> Result<(), String> {
         match item {
             ModuleItem::Declaration(decl) => match decl {
                 Declaration::Function(func) => self.verify_function(func),
                 Declaration::Variable(var) => self.verify_var_decl(var),
+                Declaration::Constant(_) => Ok(()),
                 Declaration::Struct(structure) => self.verify_struct_fields(structure),
                 Declaration::Enum(enumeration) => self.verify_enum_variants(enumeration),
             },
@@ -237,10 +263,22 @@ impl SemanticAnalyzer {
     }
 
     fn verify_statement(&mut self, stmt: &Statement) -> Result<(), String> {
+        let saved = self.current_pos;
+        if let Some(pos) = stmt.position() {
+            self.current_pos = Some(pos);
+        }
+        let result = self.verify_statement_inner(stmt);
+        if result.is_ok() {
+            self.current_pos = saved;
+        }
+        result
+    }
+
+    fn verify_statement_inner(&mut self, stmt: &Statement) -> Result<(), String> {
         match stmt {
             Statement::VarDecl(var) => self.verify_var_decl(var),
 
-            Statement::Assignment { target, value } => {
+            Statement::Assignment { target, value, .. } => {
                 let (target_type, mutable) = match self.symbols.lookup(target) {
                     Some(Symbol::Variable { var_type, mutable }) => (var_type.clone(), *mutable),
                     Some(_) => return Err(format!("'{}' no es una variable asignable", target)),
@@ -544,7 +582,10 @@ impl SemanticAnalyzer {
                 } else if match_stmt.arms.last().map_or(true, |arm| {
                     !matches!(arm.pattern, Pattern::Any | Pattern::Identifier(_))
                 }) {
-                    return Err("match sobre un valor no enum requiere un brazo final `_`".into());
+                    return Err(
+                        "match sobre un valor no enum requiere un brazo final `any` o un binding"
+                            .into(),
+                    );
                 }
                 Ok(())
             }

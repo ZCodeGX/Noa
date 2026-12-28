@@ -1,0 +1,17 @@
+import Lib::ncgame::core::surface::load;
+import Lib::ncgame::core::surface::blit;
+import Lib::ncgame::core::surface::free;
+
+extern "C" fn noa_ncgame_drv_tex_blit_clip(
+    handle: i64,
+    sx: i64, sy: i64, sw: i64, sh: i64,
+    dx: i64, dy: i64, dw: i64, dh: i64
+);
+
+pub fn blit_clip(
+    handle: i64,
+    sx: i64, sy: i64, sw: i64, sh: i64,
+    dx: i64, dy: i64, dw: i64, dh: i64
+) {
+    noa_ncgame_drv_tex_blit_clip(handle, sx, sy, sw, sh, dx, dy, dw, dh);
+}

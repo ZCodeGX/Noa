@@ -1,0 +1,14 @@
+import Lib::free;
+import Lib::crypto::hmac_sha256_hex;
+import Lib::crypto::ct_eq;
+
+pub fn verify_sig(borrow key: string, borrow msg: string, borrow signature_hex: string) -> bool {
+    var expected: string = hmac_sha256_hex(key, msg);
+    if expected == "" {
+        free(expected);
+        return false;
+    }
+    var valid: bool = ct_eq(expected, signature_hex);
+    free(expected);
+    return valid;
+}

@@ -1,0 +1,31 @@
+import Lib::len;
+import Lib::free;
+import Lib::str::concat;
+import Lib::str::ends_with;
+import Lib::str::starts_with;
+import Lib::str::substr;
+
+pub fn join_path(borrow base: string, borrow segment: string) -> string {
+    if len(base) == 0 {
+        return substr(segment, 0, len(segment));
+    }
+    if len(segment) == 0 {
+        return substr(base, 0, len(base));
+    }
+
+    var base_ends: bool = ends_with(base, "/");
+    var segment_starts: bool = starts_with(segment, "/");
+    if base_ends and segment_starts {
+        var tail: string = substr(segment, 1, len(segment) - 1);
+        var result: string = concat(base, tail);
+        free(tail);
+        return result;
+    }
+    if (not base_ends) and (not segment_starts) {
+        var with_slash: string = concat(base, "/");
+        var result: string = concat(with_slash, segment);
+        free(with_slash);
+        return result;
+    }
+    return concat(base, segment);
+}

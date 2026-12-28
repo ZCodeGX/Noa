@@ -1,0 +1,13 @@
+import Lib::dict;
+import Lib::print;
+
+fn main() {
+    var mut settings: string = dict.new();
+    dict.set(settings, "modo", "demo");
+
+    if dict.has(settings, "modo") {
+        print("modo=", dict.get(settings, "modo"), "\n");
+    }
+
+    dict.destroy(settings);
+}

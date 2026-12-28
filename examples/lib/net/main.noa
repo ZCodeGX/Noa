@@ -1,0 +1,16 @@
+import Lib::free;
+import Lib::net;
+import Lib::print;
+
+fn main() {
+    var socket: i64 = net.connect("127.0.0.1", 8080);
+    if socket < 0 {
+        var error: string = net.last_error();
+        print("no se pudo conectar al servicio local: ", error, "\n");
+        free(error);
+        return;
+    }
+
+    print("conectado al servicio local\n");
+    net.close(socket);
+}

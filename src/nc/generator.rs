@@ -107,7 +107,7 @@ impl NCGenerator {
                 let reg = self.new_temp();
                 self.generate_expr_to_reg(expr, &reg);
             }
-            Statement::Assignment { target, value } => {
+            Statement::Assignment { target, value, .. } => {
                 let reg = self.new_temp();
                 self.generate_expr_to_reg(value, &reg);
                 self.output.push(

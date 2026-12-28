@@ -10,6 +10,7 @@ extern "C" fn noa_sys_chdir(path: string) -> i32;
 extern "C" fn noa_sys_hostname() -> string;
 extern "C" fn noa_sys_os() -> string;
 extern "C" fn noa_sys_cmd(cmd: string) -> i64;
+extern "C" fn noa_sys_clear();
 extern "C" fn noa_sys_mkdir(path: string) -> i32;
 extern "C" fn noa_sys_rm(path: string) -> i32;
 extern "C" fn noa_sys_exists(path: string) -> i32;
@@ -28,6 +29,9 @@ pub fn chdir(path: string) {
 }
 pub fn cmd(command: string) -> i64 {
     return noa_sys_cmd(command);
+}
+pub fn clear() {
+    noa_sys_clear();
 }
 pub fn cwd() -> string {
     return noa_sys_cwd();

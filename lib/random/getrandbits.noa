@@ -1,0 +1,4 @@
+extern "C" fn noa_random_getrandbits(k: i64) -> u64;
+pub fn getrandbits(k: i64) -> u64 {
+    return noa_random_getrandbits(k);
+}

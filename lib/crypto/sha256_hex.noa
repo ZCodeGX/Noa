@@ -1,0 +1,5 @@
+extern "C" fn noa_crypto_sha256_hex_string(data: string) -> string;
+
+pub fn sha256_hex(borrow data: string) -> string {
+    return noa_crypto_sha256_hex_string(data);
+}

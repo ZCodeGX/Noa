@@ -1,0 +1,33 @@
+import Lib::free;
+import Lib::str::replace;
+
+pub fn decode(borrow input: string) -> string {
+    var s1: string = replace(input, "+", " ");
+    var s2: string = replace(s1, "%20", " ");
+    free(s1);
+    var s3: string = replace(s2, "%2B", "+");
+    free(s2);
+    var s4: string = replace(s3, "%2b", "+");
+    free(s3);
+    var s5: string = replace(s4, "%2F", "/");
+    free(s4);
+    var s6: string = replace(s5, "%2f", "/");
+    free(s5);
+    var s7: string = replace(s6, "%3A", ":");
+    free(s6);
+    var s8: string = replace(s7, "%3a", ":");
+    free(s7);
+    var s9: string = replace(s8, "%3F", "?");
+    free(s8);
+    var s10: string = replace(s9, "%3f", "?");
+    free(s9);
+    var s11: string = replace(s10, "%26", "&");
+    free(s10);
+    var s12: string = replace(s11, "%3D", "=");
+    free(s11);
+    var s13: string = replace(s12, "%3d", "=");
+    free(s12);
+    var result: string = replace(s13, "%25", "%");
+    free(s13);
+    return result;
+}

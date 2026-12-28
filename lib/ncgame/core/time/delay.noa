@@ -1,0 +1,5 @@
+extern "C" fn noa_ncgame_drv_delay(ms: i64);
+
+pub fn delay(ms: i64) {
+    noa_ncgame_drv_delay(ms);
+}

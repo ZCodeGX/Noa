@@ -1,0 +1,5 @@
+extern "C" fn noa_ncgame_drv_mouse_x() -> i64;
+
+pub fn mouse_x() -> i64 {
+    return noa_ncgame_drv_mouse_x();
+}

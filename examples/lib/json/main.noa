@@ -1,0 +1,10 @@
+import Lib::json;
+import Lib::print;
+
+fn main() {
+    var root: string = json.parse("{\"name\":\"Noa\",\"version\":1}");
+    var version_node: string = json.field(root, "version");
+
+    print("version=", json.number(version_node), "\n");
+    json.free(root);
+}

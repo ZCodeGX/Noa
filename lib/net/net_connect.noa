@@ -1,0 +1,4 @@
+extern "C" fn noa_net_connect(host: string, port: i64) -> i64;
+pub fn net_connect(host: string, port: i64) -> i64 {
+    return noa_net_connect(host, port);
+}

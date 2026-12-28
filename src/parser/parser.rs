@@ -2,11 +2,36 @@
 
 use super::ast::*;
 use crate::lexer::{Lexer, Token};
+use std::fmt;
+
+/// Error de parseo con su posición (línea, columna) 1-based.
+#[derive(Debug, Clone)]
+pub struct ParseError {
+    pub message: String,
+    pub line: usize,
+    pub col: usize,
+}
+
+impl fmt::Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.message)
+    }
+}
+
+impl From<ParseError> for String {
+    fn from(error: ParseError) -> String {
+        error.message
+    }
+}
 
 pub struct Parser {
     lexer: Lexer,
     current_token: Token,
     peek_token: Token,
+    current_line: usize,
+    current_col: usize,
+    peek_line: usize,
+    peek_col: usize,
 }
 
 impl Parser {
@@ -15,6 +40,10 @@ impl Parser {
             lexer,
             current_token: Token::Eof,
             peek_token: Token::Eof,
+            current_line: 1,
+            current_col: 1,
+            peek_line: 1,
+            peek_col: 1,
         };
         parser.next_token();
         parser.next_token();
@@ -23,7 +52,17 @@ impl Parser {
 
     fn next_token(&mut self) {
         self.current_token = self.peek_token.clone();
+        self.current_line = self.peek_line;
+        self.current_col = self.peek_col;
         self.peek_token = self.lexer.next_token();
+        let (line, col) = self.lexer.token_position();
+        self.peek_line = line;
+        self.peek_col = col;
+    }
+
+    /// Posición (línea, columna) 1-based del token actual.
+    pub fn current_position(&self) -> (usize, usize) {
+        (self.current_line, self.current_col)
     }
 
     fn expect(&mut self, expected: Token) -> Result<(), String> {
@@ -38,7 +77,17 @@ impl Parser {
         }
     }
 
-    pub fn parse_program(&mut self) -> Result<Program, String> {
+    /// Parsea el programa completo; los errores incluyen la posición del
+    /// token donde falló el análisis.
+    pub fn parse_program(&mut self) -> Result<Program, ParseError> {
+        self.parse_program_inner().map_err(|message| ParseError {
+            message,
+            line: self.current_line,
+            col: self.current_col,
+        })
+    }
+
+    fn parse_program_inner(&mut self) -> Result<Program, String> {
         let mut items = Vec::new();
 
         while self.current_token != Token::Eof {
@@ -111,10 +160,11 @@ impl Parser {
 
         match &self.current_token {
             Token::Fn | Token::Extern => {
-                let mut function = self.parse_function_decl()?;
+                let mut function = self.parse_function_decl(is_public)?;
                 function.is_public = is_public;
                 Ok(Declaration::Function(function))
             }
+            Token::Const => Ok(Declaration::Constant(self.parse_const_decl(is_public)?)),
             Token::Var if !is_public => Ok(Declaration::Variable(self.parse_var_decl()?)),
             Token::Struct if !is_public => Ok(Declaration::Struct(self.parse_struct_decl()?)),
             Token::Enum if !is_public => Ok(Declaration::Enum(self.parse_enum_decl()?)),
@@ -122,7 +172,7 @@ impl Parser {
         }
     }
 
-    fn parse_function_decl(&mut self) -> Result<FunctionDecl, String> {
+    fn parse_function_decl(&mut self, is_public: bool) -> Result<FunctionDecl, String> {
         let mut is_extern = false;
         let mut abi: Option<String> = None;
         if self.current_token == Token::Extern {
@@ -135,6 +185,7 @@ impl Parser {
         }
 
         self.expect(Token::Fn)?;
+        let (line, col) = self.current_position();
         let name = self.parse_identifier()?;
 
         self.expect(Token::LParen)?;
@@ -150,10 +201,17 @@ impl Parser {
 
         let contracts = self.parse_contracts()?;
 
-        let body = if is_extern {
+        let has_body = self.current_token == Token::LBrace;
+        if is_extern && has_body && (abi.as_deref() != Some("C") || !is_public) {
+            return Err(
+                "una definición extern con cuerpo requiere `pub extern \"C\" fn`".to_string(),
+            );
+        }
+        let body = if is_extern && !has_body {
             self.expect(Token::Semicolon)?;
             Vec::new()
         } else {
+            is_extern = false;
             self.expect(Token::LBrace)?;
             let body = self.parse_block()?;
             self.expect(Token::RBrace)?;
@@ -170,6 +228,8 @@ impl Parser {
             is_extern,
             abi,
             is_variadic,
+            line,
+            col,
         })
     }
 
@@ -248,6 +308,7 @@ impl Parser {
     }
 
     fn parse_var_decl(&mut self) -> Result<VarDecl, String> {
+        let (line, col) = self.current_position();
         self.expect(Token::Var)?;
 
         let mutable = if self.current_token == Token::Mut {
@@ -280,10 +341,32 @@ impl Parser {
             name,
             var_type,
             initializer,
+            line,
+            col,
+        })
+    }
+
+    fn parse_const_decl(&mut self, is_public: bool) -> Result<ConstantDecl, String> {
+        let (line, col) = self.current_position();
+        self.expect(Token::Const)?;
+        let name = self.parse_identifier()?;
+        self.expect(Token::Colon)?;
+        let const_type = self.parse_type()?;
+        self.expect(Token::Equal)?;
+        let value = self.parse_expression()?;
+        self.expect(Token::Semicolon)?;
+        Ok(ConstantDecl {
+            name,
+            const_type,
+            value,
+            is_public,
+            line,
+            col,
         })
     }
 
     fn parse_struct_decl(&mut self) -> Result<StructDecl, String> {
+        let (line, col) = self.current_position();
         self.expect(Token::Struct)?;
         let name = self.parse_identifier()?;
         self.expect(Token::LBrace)?;
@@ -314,10 +397,16 @@ impl Parser {
 
         self.expect(Token::RBrace)?;
 
-        Ok(StructDecl { name, fields })
+        Ok(StructDecl {
+            name,
+            fields,
+            line,
+            col,
+        })
     }
 
     fn parse_enum_decl(&mut self) -> Result<EnumDecl, String> {
+        let (line, col) = self.current_position();
         self.expect(Token::Enum)?;
         let name = self.parse_identifier()?;
         self.expect(Token::LBrace)?;
@@ -354,7 +443,12 @@ impl Parser {
 
         self.expect(Token::RBrace)?;
 
-        Ok(EnumDecl { name, variants })
+        Ok(EnumDecl {
+            name,
+            variants,
+            line,
+            col,
+        })
     }
 
     fn parse_type(&mut self) -> Result<Type, String> {
@@ -429,6 +523,7 @@ impl Parser {
                 Ok(Statement::Panic(expr))
             }
             Token::Identifier(_) => {
+                let (line, col) = self.current_position();
                 let expr = self.parse_expression()?;
 
                 // Verificar si es asignación
@@ -441,6 +536,8 @@ impl Parser {
                         Ok(Statement::Assignment {
                             target: name,
                             value,
+                            line,
+                            col,
                         })
                     } else {
                         Err("Lado izquierdo de asignación debe ser un identificador".to_string())
@@ -459,6 +556,7 @@ impl Parser {
     }
 
     fn parse_if_stmt(&mut self) -> Result<IfStmt, String> {
+        let (line, col) = self.current_position();
         self.expect(Token::If)?;
         let condition = self.parse_expression()?;
         self.expect(Token::LBrace)?;
@@ -490,20 +588,29 @@ impl Parser {
             then_block,
             elif_blocks,
             else_block,
+            line,
+            col,
         })
     }
 
     fn parse_while_stmt(&mut self) -> Result<WhileStmt, String> {
+        let (line, col) = self.current_position();
         self.expect(Token::While)?;
         let condition = self.parse_expression()?;
         self.expect(Token::LBrace)?;
         let body = self.parse_block()?;
         self.expect(Token::RBrace)?;
 
-        Ok(WhileStmt { condition, body })
+        Ok(WhileStmt {
+            condition,
+            body,
+            line,
+            col,
+        })
     }
 
     fn parse_for_stmt(&mut self) -> Result<ForStmt, String> {
+        let (line, col) = self.current_position();
         self.expect(Token::For)?;
         let variable = self.parse_identifier()?;
         self.expect(Token::In)?;
@@ -523,10 +630,13 @@ impl Parser {
             iterator,
             range_end,
             body,
+            line,
+            col,
         })
     }
 
     fn parse_match_stmt(&mut self) -> Result<MatchStmt, String> {
+        let (line, col) = self.current_position();
         self.expect(Token::Match)?;
         let subject = self.parse_expression()?;
         self.expect(Token::LBrace)?;
@@ -545,7 +655,12 @@ impl Parser {
         }
 
         self.expect(Token::RBrace)?;
-        Ok(MatchStmt { subject, arms })
+        Ok(MatchStmt {
+            subject,
+            arms,
+            line,
+            col,
+        })
     }
 
     fn parse_pattern(&mut self) -> Result<Pattern, String> {
@@ -554,22 +669,16 @@ impl Parser {
                 self.next_token();
                 Ok(Pattern::Any)
             }
-            Token::Number(n) => {
-                let lit = Literal::Number(n.clone());
+            Token::Number(_) | Token::Minus => self.parse_numeric_pattern(),
+            Token::StringLiteral(value) => {
+                let literal = Literal::String(value.clone());
                 self.next_token();
-
-                if self.current_token == Token::DotDot {
-                    self.next_token();
-                    if let Token::Number(n2) = &self.current_token {
-                        let lit2 = Literal::Number(n2.clone());
-                        self.next_token();
-                        Ok(Pattern::Range(lit, lit2))
-                    } else {
-                        Err("Rango inválido".to_string())
-                    }
-                } else {
-                    Ok(Pattern::Literal(lit))
-                }
+                Ok(Pattern::Literal(literal))
+            }
+            Token::True | Token::False => {
+                let literal = Literal::Bool(self.current_token == Token::True);
+                self.next_token();
+                Ok(Pattern::Literal(literal))
             }
             Token::Identifier(name) => {
                 let name = name.clone();
@@ -606,6 +715,37 @@ impl Parser {
                 }
             }
             _ => Err(format!("Patrón inválido: {:?}", self.current_token)),
+        }
+    }
+
+    fn parse_numeric_pattern(&mut self) -> Result<Pattern, String> {
+        let start = self.parse_pattern_number()?;
+        if self.current_token != Token::DotDot {
+            return Ok(Pattern::Literal(start));
+        }
+
+        self.next_token();
+        let end = self
+            .parse_pattern_number()
+            .map_err(|_| "Rango inválido".to_string())?;
+        Ok(Pattern::Range(start, end))
+    }
+
+    fn parse_pattern_number(&mut self) -> Result<Literal, String> {
+        let negative = self.current_token == Token::Minus;
+        if negative {
+            self.next_token();
+        }
+        if let Token::Number(number) = &self.current_token {
+            let value = if negative {
+                format!("-{number}")
+            } else {
+                number.clone()
+            };
+            self.next_token();
+            Ok(Literal::Number(value))
+        } else {
+            Err("se esperaba un número en el patrón".to_string())
         }
     }
 
@@ -769,6 +909,16 @@ impl Parser {
         }
     }
 
+    fn expression_name_path(expression: &Expression) -> Option<String> {
+        match expression {
+            Expression::Identifier(name) => Some(name.clone()),
+            Expression::FieldAccess { object, field } => {
+                Some(format!("{}.{}", Self::expression_name_path(object)?, field))
+            }
+            _ => None,
+        }
+    }
+
     fn parse_postfix(&mut self) -> Result<Expression, String> {
         let mut expr = self.parse_primary()?;
 
@@ -805,13 +955,8 @@ impl Parser {
                 }
                 Token::LParen => {
                     let name = match &expr {
-                        Expression::Identifier(name) => Some(name.clone()),
-                        Expression::FieldAccess { object, field } => {
-                            if let Expression::Identifier(module) = object.as_ref() {
-                                Some(format!("{module}.{field}"))
-                            } else {
-                                None
-                            }
+                        Expression::Identifier(_) | Expression::FieldAccess { .. } => {
+                            Self::expression_name_path(&expr)
                         }
                         _ => None,
                     };

@@ -8,20 +8,34 @@ pub struct Program {
     pub items: Vec<ModuleItem>,
 }
 
-/// Elemento de módulo (declaración o importación)
+/// Elemento de módulo (declaración o importación).
 #[derive(Debug, Clone)]
 pub enum ModuleItem {
     Declaration(Declaration),
     Import(ImportStmt),
 }
 
-/// Declaraciones
+/// Declaraciones.
 #[derive(Debug, Clone)]
 pub enum Declaration {
     Function(FunctionDecl),
     Variable(VarDecl),
+    Constant(ConstantDecl),
     Struct(StructDecl),
     Enum(EnumDecl),
+}
+
+/// Constante de módulo evaluable durante la compilación.
+#[derive(Debug, Clone)]
+pub struct ConstantDecl {
+    pub name: String,
+    pub const_type: Type,
+    pub value: Expression,
+    pub is_public: bool,
+    /// Línea (1-based) del nombre de la constante.
+    pub line: usize,
+    /// Columna (1-based) del nombre de la constante.
+    pub col: usize,
 }
 
 /// Declaración de función
@@ -36,6 +50,10 @@ pub struct FunctionDecl {
     pub is_extern: bool,
     pub abi: Option<String>,
     pub is_variadic: bool,
+    /// Línea (1-based) del nombre de la función.
+    pub line: usize,
+    /// Columna (1-based) del nombre de la función.
+    pub col: usize,
 }
 
 /// Parámetro de función
@@ -68,6 +86,10 @@ pub struct VarDecl {
     pub name: String,
     pub var_type: Option<Type>,
     pub initializer: Option<Expression>,
+    /// Línea (1-based) de la declaración.
+    pub line: usize,
+    /// Columna (1-based) de la declaración.
+    pub col: usize,
 }
 
 /// Declaración de struct
@@ -75,6 +97,10 @@ pub struct VarDecl {
 pub struct StructDecl {
     pub name: String,
     pub fields: Vec<StructField>,
+    /// Línea (1-based) del nombre del struct.
+    pub line: usize,
+    /// Columna (1-based) del nombre del struct.
+    pub col: usize,
 }
 
 /// Campo de struct
@@ -90,6 +116,10 @@ pub struct StructField {
 pub struct EnumDecl {
     pub name: String,
     pub variants: Vec<EnumVariant>,
+    /// Línea (1-based) del nombre del enum.
+    pub line: usize,
+    /// Columna (1-based) del nombre del enum.
+    pub col: usize,
 }
 
 /// Variante de enum
@@ -129,7 +159,14 @@ pub enum Type {
 #[derive(Debug, Clone)]
 pub enum Statement {
     VarDecl(VarDecl),
-    Assignment { target: String, value: Expression },
+    Assignment {
+        target: String,
+        value: Expression,
+        /// Línea (1-based) del destino de la asignación.
+        line: usize,
+        /// Columna (1-based) del destino de la asignación.
+        col: usize,
+    },
     Expression(Expression),
     If(IfStmt),
     While(WhileStmt),
@@ -149,6 +186,10 @@ pub struct IfStmt {
     pub then_block: Vec<Statement>,
     pub elif_blocks: Vec<(Expression, Vec<Statement>)>,
     pub else_block: Option<Vec<Statement>>,
+    /// Línea (1-based) de la sentencia `if`.
+    pub line: usize,
+    /// Columna (1-based) de la sentencia `if`.
+    pub col: usize,
 }
 
 /// While statement
@@ -156,6 +197,10 @@ pub struct IfStmt {
 pub struct WhileStmt {
     pub condition: Expression,
     pub body: Vec<Statement>,
+    /// Línea (1-based) de la sentencia `while`.
+    pub line: usize,
+    /// Columna (1-based) de la sentencia `while`.
+    pub col: usize,
 }
 
 /// For statement
@@ -165,6 +210,10 @@ pub struct ForStmt {
     pub iterator: Expression,
     pub range_end: Option<Expression>,
     pub body: Vec<Statement>,
+    /// Línea (1-based) de la sentencia `for`.
+    pub line: usize,
+    /// Columna (1-based) de la sentencia `for`.
+    pub col: usize,
 }
 
 /// Match statement
@@ -172,6 +221,10 @@ pub struct ForStmt {
 pub struct MatchStmt {
     pub subject: Expression,
     pub arms: Vec<MatchArm>,
+    /// Línea (1-based) de la sentencia `match`.
+    pub line: usize,
+    /// Columna (1-based) de la sentencia `match`.
+    pub col: usize,
 }
 
 /// Brazo de match
@@ -270,4 +323,32 @@ pub enum BinaryOperator {
 pub enum UnaryOperator {
     Not,
     Neg,
+}
+
+impl Statement {
+    /// Posición (línea, columna) 1-based de la sentencia si la conoce.
+    pub fn position(&self) -> Option<(usize, usize)> {
+        match self {
+            Statement::VarDecl(var) => Some((var.line, var.col)),
+            Statement::Assignment { line, col, .. } => Some((*line, *col)),
+            Statement::If(stmt) => Some((stmt.line, stmt.col)),
+            Statement::While(stmt) => Some((stmt.line, stmt.col)),
+            Statement::For(stmt) => Some((stmt.line, stmt.col)),
+            Statement::Match(stmt) => Some((stmt.line, stmt.col)),
+            _ => None,
+        }
+    }
+}
+
+impl Declaration {
+    /// Posición (línea, columna) 1-based de la declaración.
+    pub fn position(&self) -> (usize, usize) {
+        match self {
+            Declaration::Function(func) => (func.line, func.col),
+            Declaration::Variable(var) => (var.line, var.col),
+            Declaration::Constant(constant) => (constant.line, constant.col),
+            Declaration::Struct(item) => (item.line, item.col),
+            Declaration::Enum(item) => (item.line, item.col),
+        }
+    }
 }

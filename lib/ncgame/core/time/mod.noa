@@ -1,0 +1,4 @@
+import Lib::ncgame::core::time::ticks;
+import Lib::ncgame::core::time::delay;
+import Lib::ncgame::core::time::clock_new;
+import Lib::ncgame::core::time::clock_tick;

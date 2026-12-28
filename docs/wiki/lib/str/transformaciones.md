@@ -35,6 +35,9 @@ fn main() {
 resultado de `concat`, `trim`, `upper`, `lower`, `reverse`, `repeat` y
 `replace` se reserva dinámicamente; libera cada búfer con `Lib::free` cuando
 ya no lo uses. La biblioteca no libera las cadenas de entrada.
+Las entradas de `concat`, `trim`, `upper`, `lower`, `replace`,
+`starts_with`, `ends_with`, `index_of` y `substr` se toman prestadas; la
+llamada no consume la propiedad de las variables de entrada.
 
 ## Límites y advertencias
 

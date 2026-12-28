@@ -100,6 +100,16 @@ var texto = "sin anotar tipo";   // el tipo se infiere del inicializador
 - Los nombres locales deben ser únicos dentro de la función; el sombreado
   de una variable exterior en un bloque anidado está limitado por noaDO.
 
+Las constantes de módulo usan `const`, requieren tipo y un literal evaluable
+en compilación:
+
+```noa
+pub const LIMITE: i64 = 100;
+```
+
+Las constantes importadas se sustituyen durante la compilación; no generan
+variables globales en LLVM.
+
 ## Operadores
 
 | Categoría | Operadores |
@@ -186,9 +196,12 @@ fn mostrar(resultado: Resultado) {
 }
 ```
 
-`match` sobre un enum debe cubrir todas las variantes o incluir `_`. Las
+`match` sobre un enum debe cubrir todas las variantes o incluir `any`. Las
 variables del patrón quedan disponibles solo en su brazo. Los payloads
-admiten tipos numéricos, `bool` y `string`.
+admiten tipos numéricos, `bool` y `string`. También se admiten patrones
+literales `string`, `bool` y numéricos con signo; los rangos numéricos
+incluyen el inicio y excluyen el final (`inicio..fin`). Para tipos no enum
+se requiere un brazo final `any` o un binding identificador.
 
 ### Aserciones y fallo
 
@@ -222,7 +235,9 @@ var saludo: string = f"Hola {nombre}!\n";
 
 Escapes soportados en cadenas: `\"`, `\\`, `\n`, `\r`, `\t`. Las f-strings
 (`f"..."`) interpolan expresiones entre llaves y se componen con
-concatenación.
+concatenación. El compilador resuelve automáticamente las conversiones
+mediante `Str` y la concatenación mediante `str.concat`; no hace falta
+importar estos helpers.
 
 ## Imports y módulos
 
@@ -248,6 +263,9 @@ import Lib::sys;              // paquete completo: lib/sys/mod.noa
   selectivos.
 - Un paquete es una carpeta de `lib/` con `mod.noa` de entrada; todo lo
   que el `mod.noa` importa queda re-exportado.
+- Las llamadas importadas pueden calificar varios niveles de módulos, por
+  ejemplo `ncgame.display.init(...)`; las constantes públicas también se
+  consultan con rutas como `ncgame.key.K_UP`.
 - Nada se inyecta implícitamente: si usas `print`, impórtalo.
 
 ### Familias (sobrecarga por tipos)
@@ -296,3 +314,9 @@ fn main() {
 La firma externa debe coincidir exactamente con la implementación. El
 enlace se resuelve con `--link`, `--link-lib` o `noa.toml` (ver
 [GUIAS.md](GUIAS.md)); los paquetes de `lib/` enlazan solos sus `.c`.
+
+Para exportar una función desde un target `[lib]` del manifiesto, escribe su
+definición con `pub extern "C" fn nombre(...) { ... }`. El consumidor Noa la
+declara con `extern "C" fn nombre(...);`; `noa build` enlaza automáticamente
+los bins del mismo proyecto contra la biblioteca generada. Actualmente se
+generan `.a` y `.so` en Linux.

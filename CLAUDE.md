@@ -137,3 +137,17 @@ Lexer → Parser → imports locales → imports Lib:: → validate_supported
   `--no-verify`, `--force`, `--keep-temps`, `--emit-nc`, `--emit-ll`, …).
 - Si `map.txt` queda desactualizado tras tu parche (líneas nuevas o
   renombres), actualízalo en el mismo cambio.
+
+## 6. Versionado del lenguaje
+
+La versión actual de Noa es `0.12.0`. Mantén sincronizadas la versión de
+`Cargo.toml` y la entrada del paquete `noa` en `Cargo.lock`.
+
+Usa el formato `X.Z.Y` y modifica solo el componente correspondiente al
+alcance del cambio:
+- **X** para una actualización grande que cambie el lenguaje o sus funciones.
+- **Z** para una actualización mediana.
+- **Y** para un cambio pequeño, un parche o un ajuste de configuración.
+
+Cada IA que realice cambios debe decidir su alcance con estos criterios y
+actualizar la versión al terminar el cambio cuando corresponda.

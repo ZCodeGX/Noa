@@ -1,0 +1,5 @@
+extern "C" fn noa_ncgame_drv_present();
+
+pub fn flip() {
+    noa_ncgame_drv_present();
+}

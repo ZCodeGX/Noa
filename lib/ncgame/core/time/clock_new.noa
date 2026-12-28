@@ -1,0 +1,5 @@
+extern "C" fn noa_ncgame_drv_clock_new() -> i64;
+
+pub fn clock_new() -> i64 {
+    return noa_ncgame_drv_clock_new();
+}

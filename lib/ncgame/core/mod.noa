@@ -1,0 +1,6 @@
+import Lib::ncgame::core::display;
+import Lib::ncgame::core::event;
+import Lib::ncgame::core::key;
+import Lib::ncgame::core::draw;
+import Lib::ncgame::core::surface;
+import Lib::ncgame::core::time;

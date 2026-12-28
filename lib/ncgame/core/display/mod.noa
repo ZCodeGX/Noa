@@ -1,0 +1,6 @@
+import Lib::ncgame::core::display::init;
+import Lib::ncgame::core::display::quit;
+import Lib::ncgame::core::display::clear;
+import Lib::ncgame::core::display::flip;
+import Lib::ncgame::core::display::set_title;
+import Lib::ncgame::core::display::last_error;

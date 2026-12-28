@@ -1,0 +1,15 @@
+import Lib::free;
+import Lib::print;
+import Lib::url;
+
+fn main() {
+    var path: string = url.path_only("https://example.test/docs?lang=es");
+    var language: string = url.query_get("https://example.test/docs?lang=es", "lang");
+    var decoded: string = url.decode("Hola%20Noa");
+
+    print("ruta=", path, " idioma=", language, " texto=", decoded, "\n");
+
+    free(path);
+    free(language);
+    free(decoded);
+}

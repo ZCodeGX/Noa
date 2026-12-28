@@ -1,0 +1,11 @@
+[package]
+name = "ffi-ejemplo"
+version = "0.1.0"
+
+[lib]
+name = "calculo"
+path = "src/lib.noa"
+
+[[bin]]
+name = "cliente"
+path = "src/main.noa"

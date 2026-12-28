@@ -1,0 +1,5 @@
+extern "C" fn noa_ncgame_drv_tex_free(handle: i64);
+
+pub fn free(handle: i64) {
+    noa_ncgame_drv_tex_free(handle);
+}

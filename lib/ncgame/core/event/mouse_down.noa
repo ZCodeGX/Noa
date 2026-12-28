@@ -1,0 +1,5 @@
+extern "C" fn noa_ncgame_drv_mouse_down(button: i64) -> bool;
+
+pub fn mouse_down(button: i64) -> bool {
+    return noa_ncgame_drv_mouse_down(button);
+}

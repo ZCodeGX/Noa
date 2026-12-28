@@ -8,8 +8,15 @@ Guías prácticas paso a paso. La sintaxis está en
 
 - **Rust y Cargo** (toolchain estable) para compilar el compilador.
 - **clang** accesible desde `PATH` para generar ejecutables.
-- **SDL2 y SDL2_ttf** de desarrollo solo si usas `Lib::zgx` (ventanas).
+- **SDL2 y SDL2_image** de desarrollo si usas `Lib::ncgame` (juegos 2D).
+- **SDL2 y SDL2_ttf** de desarrollo si usas `Lib::zgx` (ventanas).
 - POSIX/libm según los paquetes de `lib/` que uses (`math` enlaza `-lm`).
+
+En Debian/Ubuntu, instala las dependencias de desarrollo gráficas con:
+
+```sh
+sudo apt install libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev
+```
 
 Desde la raíz del repositorio:
 
@@ -18,10 +25,36 @@ cargo build --bin noac
 ./target/debug/noac help
 ```
 
+Para instalar los dos ejecutables (`noa` y `noac`) en el directorio de Cargo
+del usuario y poder ejecutarlos desde cualquier carpeta:
+
+```sh
+cargo install --path .
+noac help
+```
+
+Comprueba que `~/.cargo/bin` esté en `PATH`. La biblioteca estándar se embebe
+en los ejecutables y se extrae al directorio de datos del usuario en el primer
+uso; no hace falta configurar `NOA_LIB`. Si modificas `lib/`, recompila el
+compilador para actualizar el bundle.
+
 Binarios: `noac` (principal) y `noa` (alias compatible); ambos comparten
 la misma interfaz.
 
 ## 2. Primer programa
+
+En una carpeta vacía, `noa new` crea `noa.toml` y `src/main.noa` en esa misma
+ruta; no crea una carpeta de proyecto adicional. El archivo generado importa
+`Lib::print` y muestra «Hola, mundo». Ejecútalo con:
+
+```sh
+noa new
+noa run
+```
+
+El comando no sobrescribe un `noa.toml` o `src/main.noa` existente. El
+manifiesto generado declara el paquete y el binario `hola`; la salida queda
+en `target/bin/hola`.
 
 Crea `hola.noa`:
 
@@ -47,7 +80,11 @@ activar todas las comprobaciones para la compilación final.
 
 ```text
 noac help
+noac new
+noac --version
+noac build [opciones]               (proyecto del noa.toml actual)
 noac build archivo.noa [opciones]
+noac run [--bin nombre] [-- args...] (proyecto del noa.toml actual)
 noac run archivo.noa [opciones] [-- argumentos...]
 noac archivo.noa [opciones]        (atajo de build)
 noac nc archivo.nc [opciones]      (compila un .nc escrito a mano)
@@ -59,6 +96,7 @@ noac archivo.nc [opciones]         (atajo: la extensión .nc activa la ruta NC)
 | Opción | Descripción |
 |---|---|
 | `-o RUTA` | Ruta del ejecutable (por omisión `<target_dir>/<nombre>`). |
+| `--bin NOMBRE` | Selecciona un bin del manifiesto; `build` sin selector compila todos. |
 | `-O0` … `-O3` | Optimización de `clang` (por omisión `-O0`). |
 | `--nc-O0` … `--nc-O3` | Optimización de la salida textual `.nc`. |
 | `--emit-nc RUTA` | Escribe NC en una ruta explícita. |
@@ -75,6 +113,7 @@ noac archivo.nc [opciones]         (atajo: la extensión .nc activa la ruta NC)
 | `--link-lib NOMBRE`, `-l` | Enlaza una biblioteca. |
 | `--link-search RUTA`, `-L` | Ruta de búsqueda de bibliotecas. |
 | `--config RUTA` | Manifiesto alternativo a `noa.toml`. |
+| `--version`, `-v` | Muestra la versión del lenguaje Noa. |
 | `-h`, `--help` | Ayuda. |
 
 En `noac run`, los argumentos del programa van después de `--`:
@@ -85,18 +124,29 @@ noac run app.noa -- uno dos
 
 ### Manifiesto `noa.toml`
 
-Si no se pasa `--config`, el compilador busca `noa.toml` desde el
-directorio del `.noa` hacia arriba. Las rutas relativas se resuelven
-desde el directorio del manifiesto (por omisión `./target`):
+Sin archivo de entrada, `noa build` y `noa run` usan el manifiesto `noa.toml`
+de la carpeta actual o de una carpeta superior. Sus rutas relativas se
+resuelven desde la carpeta del manifiesto. `target_dir` y su alias
+`output_dir` indican la carpeta de artefactos:
 
 ```toml
+[package]
+name = "aplicacion"
+version = "0.1.0"
+
 [build]
-target_dir = "target"
-output = "bin/aplicacion"
+output_dir = "target"
 opt = 2
 nc_opt = 1
-keep_temps = true
-ll_only = false
+
+[[bin]]
+name = "aplicacion"
+path = "src/main.noa"
+
+[lib]
+name = "milib"
+path = "src/lib.noa"
+output = "target/lib/libmilib"
 
 [dependencies.libm]
 name = "libm"
@@ -104,10 +154,29 @@ version = "*"
 link = "m"
 ```
 
+`[package]` requiere `name` y `version`. Se puede declarar más de un
+`[[bin]]`; cada ruta puede terminar en `.noa` o `.nc`. `noa build` compila
+todos los bins declarados y, si existe `[lib]`, también genera
+`lib<name>.a` y `lib<name>.so` en Linux. Ambos formatos se producen; los
+bins enlazan automáticamente la biblioteca estática del mismo manifiesto.
+`noa run` usa el único bin o requiere `--bin nombre` si hay varios.
+
+En cada `[[bin]]` se pueden sobrescribir opciones de `[build]` como `opt`,
+`nc_opt` y `output` solo para ese bin. `output` indica la ruta del
+ejecutable. En `[lib]`, `output` es el prefijo de salida (sin extensión, o
+con `.a`/`.so`); las rutas por omisión son `target/lib/lib<name>.a` y
+`target/lib/lib<name>.so`.
+
+Las funciones exportadas por `[lib]` se definen como
+`pub extern "C" fn nombre(...) { ... }`. Un bin las declara mediante la
+interfaz FFI `extern "C" fn nombre(...);`; la biblioteca del proyecto se
+enlaza automáticamente. Las funciones internas no se exportan.
+
 `[dependencies.ID]` acepta `name`, `version`, `link` y opcionalmente
 `search`: son datos de enlace; el manifiesto no descarga dependencias.
-En `[build]` también valen `emit_nc`, `emit_ll` y `ll_only` (equivalente
-a `--ll-only`); un flag de la CLI tiene prioridad sobre el manifiesto.
+En `[build]` también valen `emit_nc`, `emit_ll`, `keep_temps` y `ll_only`;
+un flag de la CLI tiene prioridad. Las opciones de compilación directa con
+un archivo de entrada siguen disponibles.
 
 ### Compilar un `.nc` directamente
 
@@ -164,12 +233,19 @@ import Lib::math::sqrt;
 | `Lib::list` | `new`, `push`, `get`, `set`, `size`, `destroy` |
 | `Lib::dict` | `new`, `set`, `get`, `has`, `remove`, `size`, `destroy` |
 | `Lib::str` | `concat`, `contains`, `ends_with`, `index_of`, `lower`, `ord`, `repeat`, `replace`, `reverse`, `starts_with`, `substr`, `trim`, `upper` |
+| `Lib::url` | `path_only`, `query_string`, `query_get`, `join_path`, `decode` |
+| `Lib::crypto` | `random_hex`, `sha256_hex`, `hmac_sha256_hex`, `ct_eq`, `hex_encode`, `verify_sig`, `aes256_gcm_encrypt`, `aes256_gcm_decrypt`, `last_error` |
+| `Lib::env` | `strip_quotes`, `parse_line`, `load_text`, `load_file`, `get_or` |
 | `Lib::io` | `input`, `read_line`, `read_text`, `write_text` |
 | `Lib::math` | `ceil`, `clamp`, `e`, `floor`, `pi`, `pow`, `round`, `sqrt`, `trig::{sin,cos,tan}` |
+| `Lib::net` | `listen`, `accept`, `read`, `write`, `close`, `connect`, `last_error` |
+| `Lib::http` | `parse_request`, `method`, `path`, `header`, `body`, `response`, `status_text`, `ok_text`, `ok_json`, `not_found`, `bad_request`, `last_error` |
 | `Lib::json` | `parse`, `type_of`, `size` (+ `json_*` en archivos sueltos) |
-| `Lib::sys` | `arg`, `argc`, `chdir`, `cmd`, `cwd`, `exists`, `exit`, `getenv`, `hostname`, `is_dir`, `mkdir`, `os`, `pid`, `rm`, `setenv`, `unsetenv` |
+| `Lib::random` | `random`, `seed`, `randint`, `randrange`, `uniform`, `getrandbits` |
+| `Lib::sys` | `arg`, `argc`, `chdir`, `clear`, `cmd`, `cwd`, `exists`, `exit`, `getenv`, `hostname`, `is_dir`, `mkdir`, `os`, `pid`, `rm`, `setenv`, `unsetenv` |
 | `Lib::time` | `NowSeconds`, `NowMs`, `Sleep` |
 | `Lib::zgx` | `version`, `window`, `label`, `label_sized`, `set_label`, `hourglass`, `set_hourglass`, `button`, `poll`, `render`, `is_open`, `set_title`, `close`, `last_error` |
+| `Lib::ncgame` | `display.{init,quit,clear,flip,set_title,last_error}`, `event.{poll,quit_requested,key_down,key_pressed,key_released,mouse_x,mouse_y,mouse_down}`, `key.K_*`, `draw.{rect,line,border}`, `surface.{load,blit,blit_clip,free}`, `time.{ticks,delay,clock_new,clock_tick}` |
 
 Los errores típicos de imports (`módulo no encontrado`, `import ambiguo`,
 `no hay variante única`, `función privada`) están catalogados en

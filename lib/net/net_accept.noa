@@ -1,0 +1,4 @@
+extern "C" fn noa_net_accept(server_fd: i64) -> i64;
+pub fn net_accept(server_fd: i64) -> i64 {
+    return noa_net_accept(server_fd);
+}

@@ -2,7 +2,7 @@ extern "C" fn malloc(size: i64) -> string;
 extern "C" fn strlen(text: string) -> i64;
 extern "C" fn noa_str_byte(text: string, index: i64) -> i32;
 extern "C" fn noa_str_set(text: string, index: i64, value: i32);
-pub fn replace(text: string, find: string, rep: string) -> string {
+pub fn replace(borrow text: string, borrow find: string, borrow rep: string) -> string {
     var total: i64 = strlen(text);
     var find_size: i64 = strlen(find);
     var rep_size: i64 = strlen(rep);

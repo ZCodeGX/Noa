@@ -1,9 +1,10 @@
 #[derive(Debug, Clone, PartialEq)]
 pub enum Token {
-    // --- Palabras Reservadas (39) ---
+    // --- Palabras Reservadas (40) ---
     // Declaraciones
     Fn,
     Var,
+    Const,
     Struct,
     Enum,
     // Control de flujo
@@ -96,6 +97,7 @@ impl Token {
         match ident {
             "fn" => Token::Fn,
             "var" => Token::Var,
+            "const" => Token::Const,
             "struct" => Token::Struct,
             "enum" => Token::Enum,
             "if" => Token::If,

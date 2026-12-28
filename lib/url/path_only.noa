@@ -1,0 +1,11 @@
+import Lib::len;
+import Lib::str::index_of;
+import Lib::str::substr;
+
+pub fn path_only(borrow raw_url: string) -> string {
+    var query_at: i64 = index_of(raw_url, "?");
+    if query_at < 0 {
+        return substr(raw_url, 0, len(raw_url));
+    }
+    return substr(raw_url, 0, query_at);
+}

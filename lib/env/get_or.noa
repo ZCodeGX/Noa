@@ -1,0 +1,19 @@
+import Lib::dict::dict_get;
+import Lib::dict::dict_has;
+import Lib::str::concat;
+
+pub fn get_or(
+    borrow table: string,
+    borrow key: string,
+    borrow fallback: string
+) -> string {
+    if not dict_has(table, key) {
+        return concat(fallback, "");
+    }
+
+    var value: string = dict_get(table, key);
+    if value == "" {
+        return concat(fallback, "");
+    }
+    return concat(value, "");
+}

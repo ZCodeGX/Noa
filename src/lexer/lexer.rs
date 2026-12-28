@@ -5,6 +5,13 @@ pub struct Lexer {
     position: usize,
     read_position: usize,
     ch: char,
+    /// Línea (1-based) del carácter actual `ch`.
+    line: usize,
+    /// Columna (1-based) del carácter actual `ch`.
+    column: usize,
+    /// Línea/columna (1-based) donde comenzó el último token devuelto.
+    token_line: usize,
+    token_column: usize,
 }
 
 impl Lexer {
@@ -14,12 +21,28 @@ impl Lexer {
             position: 0,
             read_position: 0,
             ch: '\0',
+            line: 1,
+            column: 0,
+            token_line: 1,
+            token_column: 1,
         };
         lexer.read_char();
         lexer
     }
 
+    /// Posición (línea, columna) 1-based del inicio del último token devuelto.
+    pub fn token_position(&self) -> (usize, usize) {
+        (self.token_line, self.token_column)
+    }
+
     fn read_char(&mut self) {
+        // Al salir del carácter actual, actualiza la posición del siguiente.
+        if self.ch == '\n' {
+            self.line += 1;
+            self.column = 1;
+        } else {
+            self.column += 1;
+        }
         if self.read_position >= self.input.len() {
             self.ch = '\0';
         } else {
@@ -39,6 +62,9 @@ impl Lexer {
 
     pub fn next_token(&mut self) -> Token {
         self.skip_whitespace_and_comments();
+        // Posición de inicio del token que va a producirse.
+        self.token_line = self.line;
+        self.token_column = self.column;
 
         let tok = match self.ch {
             // === UNIFICADO: maneja =, ==, => ===

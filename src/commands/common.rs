@@ -8,15 +8,15 @@ use crate::llvm::LLVMGenerator;
 use crate::naodo::NaodoChecker;
 use crate::nc::{parse_nc_text, NCLowerer};
 use crate::parser::ast::{
-    Declaration, Expression, FunctionDecl, ImportStmt, ModuleItem, Pattern, Program, Statement,
-    Type,
+    ConstantDecl, Declaration, Expression, FunctionDecl, ImportStmt, Literal, ModuleItem, Pattern,
+    Program, Statement, Type,
 };
 use crate::parser::Parser;
 use crate::semantic::SemanticAnalyzer;
 use crate::verifier::MathVerifier;
 
 #[allow(unused_imports)] // ErrorKind es parte de la API pública del módulo
-pub use crate::errors::{print_force, print_warning, CliError, ErrorKind};
+pub use crate::errors::{print_force, print_warning, CliError, ErrorKind, Location};
 
 #[derive(Debug, Clone)]
 pub struct BuildOptions {
@@ -35,6 +35,7 @@ pub struct BuildOptions {
     pub force: bool,
     pub keep_temps: bool,
     pub ll_only: bool,
+    pub native_library: bool,
     pub link: Vec<PathBuf>,
     pub link_lib: Vec<String>,
     pub link_search: Vec<PathBuf>,
@@ -51,7 +52,7 @@ pub struct ExternalLibrary {
 }
 
 #[derive(Debug, Clone, Default)]
-struct FileConfig {
+struct BuildConfig {
     opt: Option<u8>,
     nc_opt: Option<u8>,
     target_dir: Option<PathBuf>,
@@ -68,6 +69,30 @@ struct FileConfig {
     external_libraries: Vec<ExternalLibrary>,
 }
 
+#[derive(Debug, Clone, Default)]
+struct FileConfig {
+    package_name: Option<String>,
+    package_version: Option<String>,
+    build: BuildConfig,
+    bins: Vec<BinaryTarget>,
+    library: Option<LibraryTarget>,
+}
+
+#[derive(Debug, Clone)]
+struct BinaryTarget {
+    name: String,
+    path: PathBuf,
+    build: BuildConfig,
+}
+
+#[derive(Debug, Clone)]
+struct LibraryTarget {
+    name: String,
+    path: PathBuf,
+    output: Option<PathBuf>,
+    build: BuildConfig,
+}
+
 #[derive(Default)]
 struct DependencyBuilder {
     section_name: String,
@@ -78,15 +103,49 @@ struct DependencyBuilder {
     search: Option<PathBuf>,
 }
 
+#[derive(Default)]
+struct BinaryBuilder {
+    line: usize,
+    name: Option<String>,
+    path: Option<PathBuf>,
+    build: BuildConfig,
+}
+
+#[derive(Default)]
+struct LibraryBuilder {
+    line: usize,
+    name: Option<String>,
+    path: Option<PathBuf>,
+    output: Option<PathBuf>,
+    build: BuildConfig,
+}
+
 pub struct BuildArtifacts {
     pub binary: Option<PathBuf>,
     pub nc_path: Option<PathBuf>,
     pub ll_path: PathBuf,
+    link_sources: Vec<PathBuf>,
+    link_libraries: Vec<String>,
+}
+
+pub struct ProjectArtifacts {
+    pub binaries: Vec<(String, BuildArtifacts)>,
+    pub selected_binary: Option<PathBuf>,
+    pub program_args: Vec<String>,
+    pub library: Option<(PathBuf, PathBuf)>,
 }
 
 pub fn parse_build_like_args(
     args: &[String],
     allow_program_args: bool,
+) -> Result<BuildOptions, CliError> {
+    parse_build_like_args_for_target(args, allow_program_args, None)
+}
+
+fn parse_build_like_args_for_target(
+    args: &[String],
+    allow_program_args: bool,
+    target: Option<&BuildConfig>,
 ) -> Result<BuildOptions, CliError> {
     let mut input: Option<PathBuf> = None;
     let mut output: Option<PathBuf> = None;
@@ -223,7 +282,7 @@ pub fn parse_build_like_args(
             config_dir.join(path)
         }
     };
-    for dependency in &cfg.external_libraries {
+    for dependency in &cfg.build.external_libraries {
         link_lib.push(dependency.link.clone());
         if let Some(search) = &dependency.search {
             link_search.push(resolve_config_path(search.clone()));
@@ -232,28 +291,513 @@ pub fn parse_build_like_args(
 
     Ok(BuildOptions {
         input,
-        output: output.or_else(|| cfg.output.map(|path| resolve_config_path(path))),
-        target_dir: resolve_config_path(cfg.target_dir.unwrap_or_else(|| PathBuf::from("target"))),
-        opt: opt.or(cfg.opt).unwrap_or(0),
+        output: output.or_else(|| {
+            target
+                .and_then(|target| target.output.clone())
+                .or_else(|| cfg.build.output.clone())
+                .map(&resolve_config_path)
+        }),
+        target_dir: resolve_config_path(
+            target
+                .and_then(|target| target.target_dir.clone())
+                .or(cfg.build.target_dir)
+                .unwrap_or_else(|| PathBuf::from("target")),
+        ),
+        opt: opt
+            .or_else(|| target.and_then(|target| target.opt))
+            .or(cfg.build.opt)
+            .unwrap_or(0),
         nc_opt: nc_opt
-            .or(cfg.nc_opt)
-            .unwrap_or(opt.or(cfg.opt).unwrap_or(0)),
-        emit_nc: emit_nc.or(cfg.emit_nc),
-        emit_ll: emit_ll.or(cfg.emit_ll),
-        no_verify: no_verify || cfg.no_verify.unwrap_or(false),
-        no_naodo: no_naodo || cfg.no_naodo.unwrap_or(false),
-        no_sema: no_sema || cfg.no_sema.unwrap_or(false),
-        no_nc: no_nc || cfg.no_nc.unwrap_or(false),
-        no_verify_nc: no_verify_nc || cfg.no_verify_nc.unwrap_or(false),
+            .or_else(|| target.and_then(|target| target.nc_opt))
+            .or(cfg.build.nc_opt)
+            .unwrap_or(
+                opt.or_else(|| target.and_then(|target| target.opt))
+                    .or(cfg.build.opt)
+                    .unwrap_or(0),
+            ),
+        emit_nc: emit_nc
+            .or_else(|| target.and_then(|target| target.emit_nc.clone()))
+            .or(cfg.build.emit_nc),
+        emit_ll: emit_ll
+            .or_else(|| target.and_then(|target| target.emit_ll.clone()))
+            .or(cfg.build.emit_ll),
+        no_verify: no_verify
+            || target
+                .and_then(|target| target.no_verify)
+                .or(cfg.build.no_verify)
+                .unwrap_or(false),
+        no_naodo: no_naodo
+            || target
+                .and_then(|target| target.no_naodo)
+                .or(cfg.build.no_naodo)
+                .unwrap_or(false),
+        no_sema: no_sema
+            || target
+                .and_then(|target| target.no_sema)
+                .or(cfg.build.no_sema)
+                .unwrap_or(false),
+        no_nc: no_nc
+            || target
+                .and_then(|target| target.no_nc)
+                .or(cfg.build.no_nc)
+                .unwrap_or(false),
+        no_verify_nc: no_verify_nc
+            || target
+                .and_then(|target| target.no_verify_nc)
+                .or(cfg.build.no_verify_nc)
+                .unwrap_or(false),
         force,
-        keep_temps: keep_temps || cfg.keep_temps.unwrap_or(false),
-        ll_only: ll_only || cfg.ll_only.unwrap_or(false),
+        keep_temps: keep_temps
+            || target
+                .and_then(|target| target.keep_temps)
+                .or(cfg.build.keep_temps)
+                .unwrap_or(false),
+        ll_only: ll_only
+            || target
+                .and_then(|target| target.ll_only)
+                .or(cfg.build.ll_only)
+                .unwrap_or(false),
+        native_library: false,
         link,
         link_lib,
         link_search,
-        external_libraries: cfg.external_libraries,
+        external_libraries: cfg.build.external_libraries,
         program_args,
     })
+}
+
+pub fn has_source_argument(args: &[String]) -> bool {
+    let mut skip_next = false;
+    for arg in args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if arg == "--" {
+            break;
+        }
+        if matches!(
+            arg.as_str(),
+            "-o" | "--emit-nc"
+                | "--emit-ll"
+                | "--config"
+                | "--link"
+                | "--link-lib"
+                | "-l"
+                | "--link-search"
+                | "-L"
+                | "--bin"
+        ) {
+            skip_next = true;
+            continue;
+        }
+        if !arg.starts_with('-') {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn build_project(
+    args: &[String],
+    allow_program_args: bool,
+) -> Result<ProjectArtifacts, CliError> {
+    let (selected_name, build_args) = remove_bin_selector(args)?;
+    let manifest = project_manifest_from_args(args)?;
+    let config = load_config(&manifest)?;
+    let package_name = config.package_name.as_deref().ok_or_else(|| {
+        CliError::config("noa.toml: falta [package].name para compilar el proyecto")
+    })?;
+    if package_name.trim().is_empty()
+        || config
+            .package_version
+            .as_deref()
+            .map_or(true, |version| version.trim().is_empty())
+    {
+        return Err(CliError::config(
+            "noa.toml: [package] requiere name y version no vacíos",
+        ));
+    }
+    if config.bins.is_empty() && config.library.is_none() {
+        return Err(CliError::config(
+            "noa.toml: define al menos un [[bin]] o una [lib]",
+        ));
+    }
+
+    let mut seen_names = HashSet::new();
+    for bin in &config.bins {
+        if !seen_names.insert(bin.name.as_str()) {
+            return Err(CliError::config(format!(
+                "noa.toml: nombre de binario duplicado '{}'",
+                bin.name
+            )));
+        }
+    }
+
+    let selected_target = if allow_program_args {
+        if config.bins.is_empty() {
+            return Err(CliError::cli("`noa run` requiere al menos un [[bin]]"));
+        }
+        match selected_name.as_deref() {
+            Some(name) => Some(find_binary_target(&config.bins, name)?),
+            None if config.bins.len() == 1 => Some(&config.bins[0]),
+            None => {
+                return Err(CliError::cli(
+                    "hay varios [[bin]]; selecciona uno con `noa run --bin <nombre>`",
+                ))
+            }
+        }
+    } else {
+        None
+    };
+
+    let targets: Vec<&BinaryTarget> = if let Some(name) = selected_name.as_deref() {
+        vec![find_binary_target(&config.bins, name)?]
+    } else if allow_program_args {
+        vec![selected_target.ok_or_else(|| CliError::cli("no se seleccionó un binario"))?]
+    } else {
+        config.bins.iter().collect()
+    };
+
+    if allow_program_args
+        && (build_args
+            .iter()
+            .take_while(|argument| argument.as_str() != "--")
+            .any(|argument| argument == "--ll-only")
+            || config.build.ll_only.unwrap_or(false)
+            || selected_target
+                .and_then(|target| target.build.ll_only)
+                .unwrap_or(false))
+    {
+        return Err(CliError::cli(
+            "--ll-only no es válido con `noa run` (no hay binario que ejecutar)",
+        ));
+    }
+
+    let mut library_link: Option<(PathBuf, Vec<PathBuf>, Vec<String>)> = None;
+    let mut library_outputs = None;
+    if let Some(library) = &config.library {
+        let (archive, shared, link_sources, link_libraries) =
+            build_native_library(library, &manifest, &build_args)?;
+        library_outputs = Some((archive.clone(), shared));
+        library_link = Some((archive, link_sources, link_libraries));
+    }
+
+    let cli_output = build_args
+        .iter()
+        .take_while(|argument| argument.as_str() != "--")
+        .any(|arg| arg == "-o");
+    let mut binaries = Vec::with_capacity(targets.len());
+    let mut selected_binary = None;
+    let mut program_args = Vec::new();
+    for target in targets {
+        let input = resolve_manifest_path(&manifest, &target.path);
+        let mut opts = build_options_for_project_target(
+            &input,
+            &manifest,
+            &build_args,
+            &target.build,
+            allow_program_args,
+        )?;
+        let project_target_dir = opts.target_dir.clone();
+        opts.target_dir = project_target_dir.join("build").join(&target.name);
+        if !cli_output {
+            opts.output = target
+                .build
+                .output
+                .clone()
+                .map(|path| resolve_manifest_path(&manifest, &path))
+                .or_else(|| {
+                    Some(
+                        project_target_dir
+                            .join("bin")
+                            .join(binary_file_name(&target.name)),
+                    )
+                });
+        }
+        if let Some((archive, link_sources, link_libraries)) = &library_link {
+            opts.link.push(archive.clone());
+            opts.link.extend(link_sources.iter().cloned());
+            for library in link_libraries {
+                if !opts.link_lib.contains(library) {
+                    opts.link_lib.push(library.clone());
+                }
+            }
+        }
+        let artifacts = build(&opts)?;
+        if selected_target.is_some_and(|selected| selected.name == target.name) {
+            selected_binary = artifacts.binary.clone();
+            program_args = opts.program_args.clone();
+        }
+        binaries.push((target.name.clone(), artifacts));
+    }
+
+    Ok(ProjectArtifacts {
+        binaries,
+        selected_binary,
+        program_args,
+        library: library_outputs,
+    })
+}
+
+fn remove_bin_selector(args: &[String]) -> Result<(Option<String>, Vec<String>), CliError> {
+    let mut selected = None;
+    let mut result = Vec::with_capacity(args.len());
+    let mut index = 0;
+    while index < args.len() {
+        if args[index] == "--" {
+            result.extend(args[index..].iter().cloned());
+            break;
+        }
+        if args[index] == "--bin" {
+            if selected.is_some() {
+                return Err(CliError::cli("`--bin` solo puede especificarse una vez"));
+            }
+            index += 1;
+            let name = args
+                .get(index)
+                .ok_or_else(|| CliError::cli("falta el nombre después de `--bin`"))?;
+            if name.starts_with('-') {
+                return Err(CliError::cli("falta el nombre después de `--bin`"));
+            }
+            selected = Some(name.clone());
+        } else {
+            result.push(args[index].clone());
+        }
+        index += 1;
+    }
+    Ok((selected, result))
+}
+
+fn project_manifest_from_args(args: &[String]) -> Result<PathBuf, CliError> {
+    let mut index = 0;
+    while index < args.len() {
+        if args[index] == "--" {
+            break;
+        }
+        if args[index] == "--config" {
+            let value = args
+                .get(index + 1)
+                .ok_or_else(|| CliError::config("faltó valor para --config"))?;
+            let path = PathBuf::from(value);
+            let path = if path.is_absolute() {
+                path
+            } else {
+                std::env::current_dir()
+                    .map_err(|error| {
+                        CliError::io(format!("no se pudo leer la carpeta actual: {error}"))
+                    })?
+                    .join(path)
+            };
+            if !path.is_file() {
+                return Err(CliError::config(format!(
+                    "no existe el manifiesto {}",
+                    path.display()
+                )));
+            }
+            return Ok(path);
+        }
+        index += 1;
+    }
+    let cwd = std::env::current_dir()
+        .map_err(|error| CliError::io(format!("no se pudo leer la carpeta actual: {error}")))?;
+    find_project_config_from_dir(&cwd)
+        .ok_or_else(|| CliError::config("no se encontró noa.toml en esta carpeta ni sus padres"))
+}
+
+fn find_project_config_from_dir(start: &Path) -> Option<PathBuf> {
+    start
+        .ancestors()
+        .map(|directory| directory.join("noa.toml"))
+        .find(|candidate| candidate.is_file())
+}
+
+fn resolve_manifest_path(manifest: &Path, path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        manifest
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(path)
+    }
+}
+
+fn find_binary_target<'a>(
+    bins: &'a [BinaryTarget],
+    name: &str,
+) -> Result<&'a BinaryTarget, CliError> {
+    bins.iter()
+        .find(|bin| bin.name == name)
+        .ok_or_else(|| CliError::cli(format!("no existe un [[bin]] llamado '{}'", name)))
+}
+
+fn binary_file_name(name: &str) -> String {
+    if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    }
+}
+
+fn build_options_for_project_target(
+    input: &Path,
+    manifest: &Path,
+    args: &[String],
+    target: &BuildConfig,
+    allow_program_args: bool,
+) -> Result<BuildOptions, CliError> {
+    let mut target_args = vec![input.to_string_lossy().into_owned()];
+    target_args.extend(args.iter().cloned());
+    if !args
+        .iter()
+        .take_while(|argument| argument.as_str() != "--")
+        .any(|arg| arg == "--config")
+    {
+        target_args.push("--config".to_string());
+        target_args.push(manifest.to_string_lossy().into_owned());
+    }
+    parse_build_like_args_for_target(&target_args, allow_program_args, Some(target))
+}
+
+fn build_native_library(
+    library: &LibraryTarget,
+    manifest: &Path,
+    args: &[String],
+) -> Result<(PathBuf, PathBuf, Vec<PathBuf>, Vec<String>), CliError> {
+    if !cfg!(target_os = "linux") {
+        return Err(CliError::config(
+            "la generación de bibliotecas nativas [lib] solo está disponible en Linux",
+        ));
+    }
+    let input = resolve_manifest_path(manifest, &library.path);
+    let compiler_args: Vec<String> = args
+        .iter()
+        .take_while(|argument| argument.as_str() != "--")
+        .cloned()
+        .collect();
+    let mut opts =
+        build_options_for_project_target(&input, manifest, &compiler_args, &library.build, false)?;
+    opts.output = None;
+    opts.ll_only = true;
+    opts.native_library = true;
+    let keep_ll = opts.keep_temps || opts.emit_ll.is_some();
+    if opts.emit_ll.is_none() {
+        opts.emit_ll = Some(
+            opts.target_dir
+                .join("lib")
+                .join(format!("{}.ll", library.name)),
+        );
+    }
+    let artifacts = build(&opts)?;
+    let base = library
+        .output
+        .as_deref()
+        .map(|path| resolve_manifest_path(manifest, path))
+        .unwrap_or_else(|| {
+            opts.target_dir
+                .join("lib")
+                .join(format!("lib{}", library.name))
+        });
+    let base = library_output_base(base);
+    let archive = base.with_extension("a");
+    let shared = base.with_extension("so");
+    let object = base.with_extension("o");
+    create_parent_dir(&archive)?;
+
+    let compile_status = Command::new("clang")
+        .arg("-fPIC")
+        .arg("-c")
+        .arg(&artifacts.ll_path)
+        .arg("-o")
+        .arg(&object)
+        .status()
+        .map_err(|error| CliError::link(format!("no se pudo ejecutar clang: {error}")))?;
+    if !compile_status.success() {
+        return Err(CliError::link(format!(
+            "clang no pudo compilar el objeto de la biblioteca {}",
+            library.name
+        )));
+    }
+    let archive_status = Command::new("ar")
+        .arg("rcs")
+        .arg(&archive)
+        .arg(&object)
+        .status()
+        .map_err(|error| CliError::link(format!("no se pudo ejecutar ar: {error}")))?;
+    if !archive_status.success() {
+        return Err(CliError::link(format!(
+            "ar no pudo crear {}",
+            archive.display()
+        )));
+    }
+
+    let mut shared_command = Command::new("clang");
+    shared_command
+        .arg("-shared")
+        .arg("-fPIC")
+        .arg(format!("-O{}", opts.opt))
+        .arg(&artifacts.ll_path)
+        .args(&opts.link)
+        .args(&artifacts.link_sources)
+        .arg("-o")
+        .arg(&shared);
+    for search in &opts.link_search {
+        shared_command.arg("-L").arg(search);
+    }
+    for linked in &opts.link_lib {
+        shared_command.arg(format!("-l{linked}"));
+    }
+    for linked in &artifacts.link_libraries {
+        shared_command.arg(format!("-l{linked}"));
+    }
+    let shared_status = shared_command
+        .status()
+        .map_err(|error| CliError::link(format!("no se pudo ejecutar clang: {error}")))?;
+    if !shared_status.success() {
+        return Err(CliError::link(format!(
+            "clang no pudo crear {}",
+            shared.display()
+        )));
+    }
+    fs::remove_file(&object).map_err(|error| {
+        CliError::io(format!("no se pudo retirar {}: {error}", object.display()))
+    })?;
+    if !keep_ll {
+        fs::remove_file(&artifacts.ll_path).map_err(|error| {
+            CliError::io(format!(
+                "no se pudo retirar {}: {error}",
+                artifacts.ll_path.display()
+            ))
+        })?;
+    }
+
+    let mut link_sources = opts.link.clone();
+    link_sources.extend(artifacts.link_sources);
+    let mut link_libraries = opts.link_lib.clone();
+    link_libraries.extend(artifacts.link_libraries);
+    link_sources.sort();
+    link_sources.dedup();
+    link_libraries.sort();
+    link_libraries.dedup();
+    Ok((archive, shared, link_sources, link_libraries))
+}
+
+fn library_output_base(path: PathBuf) -> PathBuf {
+    match path.extension().and_then(|extension| extension.to_str()) {
+        Some("a" | "so") => path.with_extension(""),
+        _ => path,
+    }
+}
+
+/// Construye una `Location` con el snippet de la línea indicada (1-based).
+fn location_from_source(file: &Path, line: usize, col: usize, source: &str) -> Location {
+    let snippet = source
+        .lines()
+        .nth(line.saturating_sub(1))
+        .unwrap_or_default()
+        .to_string();
+    Location::new(file.display().to_string(), line, col, 1, snippet)
 }
 
 pub fn build(opts: &BuildOptions) -> Result<BuildArtifacts, CliError> {
@@ -264,7 +808,11 @@ pub fn build(opts: &BuildOptions) -> Result<BuildArtifacts, CliError> {
     }
 
     // Los archivos `.nc` se compilan directamente, sin pasar por el frontend Noa.
-    if opts.input.extension().is_some_and(|extension| extension == "nc") {
+    if opts
+        .input
+        .extension()
+        .is_some_and(|extension| extension == "nc")
+    {
         return build_from_nc(opts);
     }
 
@@ -283,7 +831,9 @@ pub fn build(opts: &BuildOptions) -> Result<BuildArtifacts, CliError> {
                 had_errors = true;
                 Program { items: Vec::new() }
             } else {
-                return Err(CliError::syntax(e));
+                return Err(CliError::syntax(e.message.clone())
+                    .with_location(location_from_source(&opts.input, e.line, e.col, &source))
+                    .with_suggestions());
             }
         }
     };
@@ -300,7 +850,16 @@ pub fn build(opts: &BuildOptions) -> Result<BuildArtifacts, CliError> {
                     print_force(&format!("error semántico ignorado: {}", e));
                     had_errors = true;
                 } else {
-                    return Err(CliError::ty(e));
+                    let mut error = CliError::ty(e);
+                    if let Some((line, col)) = analyzer.current_position() {
+                        error = error.with_location(location_from_source(
+                            &opts.input,
+                            line,
+                            col,
+                            &source,
+                        ));
+                    }
+                    return Err(error.with_suggestions());
                 }
             }
         } else {
@@ -314,7 +873,16 @@ pub fn build(opts: &BuildOptions) -> Result<BuildArtifacts, CliError> {
                     print_force(&format!("error noaDO ignorado: {}", e));
                     had_errors = true;
                 } else {
-                    return Err(CliError::ownership(e));
+                    let mut error = CliError::ownership(e);
+                    if let Some((line, col)) = naodo_checker.current_position() {
+                        error = error.with_location(location_from_source(
+                            &opts.input,
+                            line,
+                            col,
+                            &source,
+                        ));
+                    }
+                    return Err(error.with_suggestions());
                 }
             }
         } else {
@@ -328,7 +896,16 @@ pub fn build(opts: &BuildOptions) -> Result<BuildArtifacts, CliError> {
                     print_force(&format!("error de verificación matemática ignorado: {}", e));
                     had_errors = true;
                 } else {
-                    return Err(CliError::verify(e));
+                    let mut error = CliError::verify(e);
+                    if let Some((line, col)) = math_verifier.current_position() {
+                        error = error.with_location(location_from_source(
+                            &opts.input,
+                            line,
+                            col,
+                            &source,
+                        ));
+                    }
+                    return Err(error.with_suggestions());
                 }
             }
         } else {
@@ -369,16 +946,31 @@ pub fn build(opts: &BuildOptions) -> Result<BuildArtifacts, CliError> {
         .unwrap_or_else(|| opts.target_dir.join(format!("{}.ll", stem)));
     create_parent_dir(&ll_path)?;
     let mut llvm_gen = LLVMGenerator::new();
+    llvm_gen.set_library_mode(opts.native_library);
     let ll = llvm_gen.generate_nc(&nc_program);
     fs::write(&ll_path, ll)
         .map_err(|e| CliError::io(format!("no se pudo escribir {}: {}", ll_path.display(), e)))?;
 
+    let mut additional_links = Vec::new();
+    let mut seen_link_paths: HashSet<PathBuf> = opts.link.iter().cloned().collect();
+    for path in &standard_links {
+        if seen_link_paths.insert(path.clone()) {
+            additional_links.push(path.clone());
+        }
+    }
+    let mut additional_link_libs = Vec::new();
+    let mut seen_link_libs: HashSet<String> = opts.link_lib.iter().cloned().collect();
+    for library in &standard_link_libs {
+        if seen_link_libs.insert(library.clone()) {
+            additional_link_libs.push(library.clone());
+        }
+    }
     let binary = link_binary(
         opts,
         &stem,
         &ll_path,
-        &standard_links,
-        &standard_link_libs,
+        &additional_links,
+        &additional_link_libs,
     )?;
 
     if !opts.keep_temps {
@@ -401,6 +993,8 @@ pub fn build(opts: &BuildOptions) -> Result<BuildArtifacts, CliError> {
         binary,
         nc_path,
         ll_path,
+        link_sources: standard_links,
+        link_libraries: standard_link_libs,
     })
 }
 
@@ -475,13 +1069,8 @@ fn link_binary(
 
 /// Compila un `.nc` escrito a mano: parsea la IR textual y baja a LLVM/clang.
 fn build_from_nc(opts: &BuildOptions) -> Result<BuildArtifacts, CliError> {
-    let text = fs::read_to_string(&opts.input).map_err(|e| {
-        CliError::io(format!(
-            "no se pudo leer {}: {}",
-            opts.input.display(),
-            e
-        ))
-    })?;
+    let text = fs::read_to_string(&opts.input)
+        .map_err(|e| CliError::io(format!("no se pudo leer {}: {}", opts.input.display(), e)))?;
     let program = parse_nc_text(&text).map_err(|error| CliError::syntax(error.to_string()))?;
     let stem = opts
         .input
@@ -520,6 +1109,8 @@ fn build_from_nc(opts: &BuildOptions) -> Result<BuildArtifacts, CliError> {
         binary,
         nc_path,
         ll_path,
+        link_sources: Vec::new(),
+        link_libraries: Vec::new(),
     })
 }
 
@@ -542,7 +1133,18 @@ fn create_parent_dir(path: &Path) -> Result<(), CliError> {
 fn resolve_standard_library_imports(
     program: Program,
 ) -> Result<(Program, Vec<PathBuf>, Vec<String>), CliError> {
-    let lib_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lib");
+    let has_lib_import = program.items.iter().any(|item| {
+        matches!(
+            item,
+            ModuleItem::Import(ImportStmt::Full { path })
+                if path.first().map(String::as_str) == Some("Lib")
+        )
+    });
+    if !has_lib_import {
+        return resolve_standard_library_imports_from(program, Path::new(""));
+    }
+
+    let lib_root = crate::bundle::lib_root()?;
     resolve_standard_library_imports_from(program, &lib_root)
 }
 
@@ -652,6 +1254,7 @@ struct LibUnit {
     /// `mod.noa` de un paquete: admite varias `pub fn` sin regla de familia.
     is_mod: bool,
     functions: Vec<FunctionDecl>,
+    constants: Vec<ConstantDecl>,
     /// Rutas `Lib::...` declaradas en el archivo (sin el prefijo `Lib`).
     lib_imports: Vec<Vec<String>>,
 }
@@ -664,6 +1267,7 @@ fn parse_lib_unit(path: &Path, key: &str, is_mod: bool) -> Result<LibUnit, CliEr
         .parse_program()
         .map_err(|error| CliError::cli(format!("error en {}: {}", path.display(), error)))?;
     let mut functions = Vec::new();
+    let mut constants = Vec::new();
     let mut lib_imports = Vec::new();
     for item in parsed.items {
         match item {
@@ -685,9 +1289,10 @@ fn parse_lib_unit(path: &Path, key: &str, is_mod: bool) -> Result<LibUnit, CliEr
                 )));
             }
             ModuleItem::Declaration(Declaration::Function(function)) => functions.push(function),
+            ModuleItem::Declaration(Declaration::Constant(constant)) => constants.push(constant),
             _ => {
                 return Err(CliError::cli(format!(
-                    "{} solo admite imports y funciones",
+                    "{} solo admite imports, funciones y constantes",
                     path.display()
                 )));
             }
@@ -698,6 +1303,7 @@ fn parse_lib_unit(path: &Path, key: &str, is_mod: bool) -> Result<LibUnit, CliEr
         path: path.to_path_buf(),
         is_mod,
         functions,
+        constants,
         lib_imports,
     })
 }
@@ -963,6 +1569,32 @@ fn resolve_standard_library_imports_from(
     lib_root: &Path,
 ) -> Result<(Program, Vec<PathBuf>, Vec<String>), CliError> {
     let mut user_requests = Vec::<Vec<String>>::new();
+    let mut needs_str = false;
+    let mut needs_stringify = false;
+    for item in &mut program.items {
+        if let ModuleItem::Declaration(Declaration::Function(function)) = item {
+            rewrite_function_calls(function, &mut |name| {
+                match name.as_str() {
+                    "core.str_concat" => {
+                        *name = "concat".to_string();
+                        needs_str = true;
+                    }
+                    "utils.stringify" => {
+                        *name = "Str".to_string();
+                        needs_stringify = true;
+                    }
+                    _ => {}
+                }
+                Ok(())
+            })?;
+        }
+    }
+    if needs_str {
+        user_requests.push(vec!["str".to_string(), "concat".to_string()]);
+    }
+    if needs_stringify {
+        user_requests.push(vec!["Str".to_string()]);
+    }
     let mut user_items = Vec::new();
     for item in std::mem::take(&mut program.items) {
         match item {
@@ -1034,7 +1666,9 @@ fn resolve_standard_library_imports_from(
     let mut standard_links = Vec::<PathBuf>::new();
     let mut link_dirs = BTreeSet::<PathBuf>::new();
     let mut needs_libm = false;
+    let mut needs_libcrypto = false;
     let mut needs_zgx = false;
+    let mut needs_ncgame = false;
     for unit in &loader.units {
         if let Some(parent) = unit.path.parent() {
             link_dirs.insert(parent.to_path_buf());
@@ -1042,9 +1676,18 @@ fn resolve_standard_library_imports_from(
         if unit.key == "math" || unit.key.starts_with("math/") {
             needs_libm = true;
         }
+        if unit.key == "crypto" || unit.key.starts_with("crypto/") {
+            needs_libcrypto = true;
+        }
         if unit.key == "zgx" || unit.key.starts_with("zgx/") {
             needs_zgx = true;
         }
+        if unit.key == "ncgame" || unit.key.starts_with("ncgame/") {
+            needs_ncgame = true;
+        }
+    }
+    if needs_ncgame {
+        link_dirs.insert(lib_root.join("ncgame/driver"));
     }
     for dir in link_dirs {
         if let Ok(entries) = fs::read_dir(&dir) {
@@ -1068,7 +1711,14 @@ fn resolve_standard_library_imports_from(
     let mut imported = Vec::new();
     let mut private_names = HashSet::new();
     let mut emitted_externs = HashSet::new();
+    let mut unit_constants = HashMap::<String, Vec<ConstantDecl>>::new();
     for unit in loader.units {
+        unit_constants.insert(unit.key.clone(), unit.constants.clone());
+        let local_constants = unit
+            .constants
+            .iter()
+            .map(|constant| Ok((constant.name.clone(), constant_expression(constant)?)))
+            .collect::<Result<HashMap<_, _>, CliError>>()?;
         let unit_symbol = format!("__noa_lib_{}", unit.key.replace('/', "__"));
         let public_index = if unit.is_mod {
             None
@@ -1099,6 +1749,7 @@ fn resolve_standard_library_imports_from(
         for (index, mut function) in unit.functions.into_iter().enumerate() {
             let original_name = function.name.clone();
             let is_public_slot = !function.is_extern && function.is_public;
+            rewrite_function_constants(&mut function, &local_constants, &HashMap::new())?;
             if function.is_extern {
                 // Las firmas externas duplicadas ya se deduplicaron al registrar la unidad.
                 if !emitted_externs.insert(original_name.clone()) {
@@ -1193,22 +1844,60 @@ fn resolve_standard_library_imports_from(
 
     let mut namespace_map =
         HashMap::<String, HashMap<String, Vec<(String, Vec<Type>, Option<Type>, String)>>>::new();
-    for (alias, prefix) in namespaces {
-        let members = public_map
-            .iter()
-            .filter_map(|(name, variants)| {
-                let matching = variants
-                    .iter()
-                    .filter(|(_, _, _, unit_key)| {
-                        unit_key == &prefix || unit_key.starts_with(&format!("{prefix}/"))
-                    })
-                    .cloned()
-                    .collect::<Vec<_>>();
-                (!matching.is_empty()).then(|| (name.clone(), matching))
-            })
-            .collect::<HashMap<_, _>>();
-        namespace_map.insert(alias, members);
+    for (alias, prefix) in &namespaces {
+        let mut members = HashMap::new();
+        for (name, variants) in &public_map {
+            for variant in variants.iter().filter(|(_, _, _, unit_key)| {
+                unit_key == prefix || unit_key.starts_with(&format!("{prefix}/"))
+            }) {
+                let member = namespace_member_name(prefix, &variant.3, name);
+                members
+                    .entry(member)
+                    .or_insert_with(Vec::new)
+                    .push(variant.clone());
+            }
+        }
+        namespace_map.insert(alias.clone(), members);
     }
+
+    let mut namespace_constants = HashMap::<String, HashMap<String, Expression>>::new();
+    for (alias, prefix) in &namespaces {
+        let mut members = HashMap::new();
+        for (unit_key, constants) in &unit_constants {
+            if unit_key != prefix && !unit_key.starts_with(&format!("{prefix}/")) {
+                continue;
+            }
+            for constant in constants.iter().filter(|constant| constant.is_public) {
+                let member = namespace_member_name(prefix, unit_key, &constant.name);
+                if members
+                    .insert(member.clone(), constant_expression(constant)?)
+                    .is_some()
+                {
+                    return Err(CliError::module(format!(
+                        "constante pública duplicada en `{}`: {}",
+                        alias, member
+                    )));
+                }
+            }
+        }
+        namespace_constants.insert(alias.clone(), members);
+    }
+
+    let mut user_constants = HashMap::new();
+    for item in &user_items {
+        if let ModuleItem::Declaration(Declaration::Constant(constant)) = item {
+            if user_constants
+                .insert(constant.name.clone(), constant_expression(constant)?)
+                .is_some()
+            {
+                return Err(CliError::module(format!(
+                    "constante de módulo duplicada: {}",
+                    constant.name
+                )));
+            }
+        }
+    }
+    user_items.retain(|item| !matches!(item, ModuleItem::Declaration(Declaration::Constant(_))));
 
     let user_function_names = user_items
         .iter()
@@ -1243,6 +1932,7 @@ fn resolve_standard_library_imports_from(
     }
     for item in &mut user_items {
         if let ModuleItem::Declaration(Declaration::Function(function)) = item {
+            rewrite_function_constants(function, &user_constants, &namespace_constants)?;
             rewrite_lib_calls(
                 function,
                 &public_map,
@@ -1268,8 +1958,14 @@ fn resolve_standard_library_imports_from(
     if needs_libm {
         standard_link_libs.push("m".to_string());
     }
+    if needs_libcrypto {
+        standard_link_libs.push("crypto".to_string());
+    }
     if needs_zgx {
         standard_link_libs.extend(["SDL2_ttf".to_string(), "SDL2".to_string()]);
+    }
+    if needs_ncgame {
+        standard_link_libs.extend(["SDL2_image".to_string(), "SDL2".to_string()]);
     }
     Ok((
         Program { items: imported },
@@ -1670,9 +2366,318 @@ fn rewrite_lib_calls(
     )
 }
 
+fn namespace_member_name(prefix: &str, unit_key: &str, symbol: &str) -> String {
+    let relative = unit_key
+        .strip_prefix(prefix)
+        .unwrap_or(unit_key)
+        .trim_start_matches('/');
+    let mut segments = relative
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect::<Vec<_>>();
+    segments.pop();
+    // `core/` es una capa de implementación, no parte del namespace público.
+    if prefix == "ncgame" && segments.first() == Some(&"core") {
+        segments.remove(0);
+    }
+    let module_path = segments.join(".");
+    if module_path.is_empty() {
+        symbol.to_string()
+    } else {
+        format!("{module_path}.{symbol}")
+    }
+}
+
+fn constant_expression(constant: &ConstantDecl) -> Result<Expression, CliError> {
+    let literal = match &constant.value {
+        Expression::Literal(literal) => literal.clone(),
+        Expression::UnaryOp {
+            operator: crate::parser::ast::UnaryOperator::Neg,
+            operand,
+        } => match operand.as_ref() {
+            Expression::Literal(Literal::Number(number)) => Literal::Number(format!("-{number}")),
+            _ => {
+                return Err(CliError::module(format!(
+                    "la constante `{}` debe usar un literal",
+                    constant.name
+                )));
+            }
+        },
+        _ => {
+            return Err(CliError::module(format!(
+                "la constante `{}` debe usar un literal",
+                constant.name
+            )));
+        }
+    };
+    let valid = match (&constant.const_type, &literal) {
+        (Type::Int | Type::I64, Literal::Number(value)) => value.parse::<i64>().is_ok(),
+        (Type::I32, Literal::Number(value)) => value.parse::<i32>().is_ok(),
+        (Type::U64, Literal::Number(value)) => value.parse::<u64>().is_ok(),
+        (Type::U32, Literal::Number(value)) => value.parse::<u32>().is_ok(),
+        (Type::Float, Literal::Number(value)) => value.parse::<f64>().is_ok(),
+        (Type::Bool, Literal::Bool(_)) | (Type::String, Literal::String(_)) => true,
+        _ => false,
+    };
+    if !valid {
+        return Err(CliError::ty(format!(
+            "el literal de `{}` no coincide con su tipo {:?}",
+            constant.name, constant.const_type
+        )));
+    }
+    Ok(Expression::Literal(literal))
+}
+
+fn expression_name_path(expression: &Expression) -> Option<String> {
+    match expression {
+        Expression::Identifier(name) => Some(name.clone()),
+        Expression::FieldAccess { object, field } => {
+            Some(format!("{}.{}", expression_name_path(object)?, field))
+        }
+        _ => None,
+    }
+}
+
+fn rewrite_function_constants(
+    function: &mut FunctionDecl,
+    local_constants: &HashMap<String, Expression>,
+    namespaces: &HashMap<String, HashMap<String, Expression>>,
+) -> Result<(), CliError> {
+    let mut locals = function
+        .params
+        .iter()
+        .map(|parameter| parameter.name.clone())
+        .collect::<HashSet<_>>();
+    for expression in function
+        .contracts
+        .requires
+        .iter_mut()
+        .chain(function.contracts.ensures.iter_mut())
+    {
+        rewrite_constant_expression(expression, &locals, local_constants, namespaces, true)?;
+    }
+    rewrite_constant_statements(&mut function.body, &mut locals, local_constants, namespaces)
+}
+
+fn rewrite_constant_statements(
+    statements: &mut [Statement],
+    locals: &mut HashSet<String>,
+    local_constants: &HashMap<String, Expression>,
+    namespaces: &HashMap<String, HashMap<String, Expression>>,
+) -> Result<(), CliError> {
+    for statement in statements {
+        match statement {
+            Statement::VarDecl(variable) => {
+                if let Some(initializer) = &mut variable.initializer {
+                    rewrite_constant_expression(
+                        initializer,
+                        locals,
+                        local_constants,
+                        namespaces,
+                        true,
+                    )?;
+                }
+                locals.insert(variable.name.clone());
+            }
+            Statement::Assignment { target, value, .. } => {
+                if local_constants.contains_key(target) {
+                    return Err(CliError::ty(format!(
+                        "no se puede reasignar la constante `{}`",
+                        target
+                    )));
+                }
+                rewrite_constant_expression(value, locals, local_constants, namespaces, true)?;
+            }
+            Statement::Expression(expression)
+            | Statement::Return(Some(expression))
+            | Statement::Assert(expression)
+            | Statement::Panic(expression) => {
+                rewrite_constant_expression(expression, locals, local_constants, namespaces, true)?;
+            }
+            Statement::If(statement) => {
+                rewrite_constant_expression(
+                    &mut statement.condition,
+                    locals,
+                    local_constants,
+                    namespaces,
+                    true,
+                )?;
+                let mut branch_locals = locals.clone();
+                rewrite_constant_statements(
+                    &mut statement.then_block,
+                    &mut branch_locals,
+                    local_constants,
+                    namespaces,
+                )?;
+                for (condition, block) in &mut statement.elif_blocks {
+                    rewrite_constant_expression(
+                        condition,
+                        locals,
+                        local_constants,
+                        namespaces,
+                        true,
+                    )?;
+                    let mut branch_locals = locals.clone();
+                    rewrite_constant_statements(
+                        block,
+                        &mut branch_locals,
+                        local_constants,
+                        namespaces,
+                    )?;
+                }
+                if let Some(block) = &mut statement.else_block {
+                    let mut branch_locals = locals.clone();
+                    rewrite_constant_statements(
+                        block,
+                        &mut branch_locals,
+                        local_constants,
+                        namespaces,
+                    )?;
+                }
+            }
+            Statement::While(statement) => {
+                rewrite_constant_expression(
+                    &mut statement.condition,
+                    locals,
+                    local_constants,
+                    namespaces,
+                    true,
+                )?;
+                let mut loop_locals = locals.clone();
+                rewrite_constant_statements(
+                    &mut statement.body,
+                    &mut loop_locals,
+                    local_constants,
+                    namespaces,
+                )?;
+            }
+            Statement::For(statement) => {
+                rewrite_constant_expression(
+                    &mut statement.iterator,
+                    locals,
+                    local_constants,
+                    namespaces,
+                    true,
+                )?;
+                if let Some(end) = &mut statement.range_end {
+                    rewrite_constant_expression(end, locals, local_constants, namespaces, true)?;
+                }
+                let mut loop_locals = locals.clone();
+                loop_locals.insert(statement.variable.clone());
+                rewrite_constant_statements(
+                    &mut statement.body,
+                    &mut loop_locals,
+                    local_constants,
+                    namespaces,
+                )?;
+            }
+            Statement::Match(statement) => {
+                rewrite_constant_expression(
+                    &mut statement.subject,
+                    locals,
+                    local_constants,
+                    namespaces,
+                    true,
+                )?;
+                for arm in &mut statement.arms {
+                    let mut arm_locals = locals.clone();
+                    if let Pattern::Guard(name, guard) = &mut arm.pattern {
+                        arm_locals.insert(name.clone());
+                        rewrite_constant_expression(
+                            guard,
+                            &arm_locals,
+                            local_constants,
+                            namespaces,
+                            true,
+                        )?;
+                    } else if let Pattern::Identifier(name) = &arm.pattern {
+                        arm_locals.insert(name.clone());
+                    } else if let Pattern::Variant { bindings, .. } = &arm.pattern {
+                        arm_locals.extend(bindings.iter().cloned());
+                    }
+                    rewrite_constant_expression(
+                        &mut arm.body,
+                        &arm_locals,
+                        local_constants,
+                        namespaces,
+                        true,
+                    )?;
+                }
+            }
+            Statement::Return(None) | Statement::Break | Statement::Continue => {}
+        }
+    }
+    Ok(())
+}
+
+fn rewrite_constant_expression(
+    expression: &mut Expression,
+    locals: &HashSet<String>,
+    local_constants: &HashMap<String, Expression>,
+    namespaces: &HashMap<String, HashMap<String, Expression>>,
+    allow_bare_constant: bool,
+) -> Result<(), CliError> {
+    let replacement = match expression {
+        Expression::Identifier(name) if allow_bare_constant && !locals.contains(name) => {
+            local_constants.get(name).cloned()
+        }
+        Expression::FieldAccess { .. } => expression_name_path(expression).and_then(|path| {
+            let (alias, member) = path.split_once('.')?;
+            namespaces.get(alias)?.get(member).cloned()
+        }),
+        _ => None,
+    };
+    if let Some(replacement) = replacement {
+        *expression = replacement;
+        return Ok(());
+    }
+
+    match expression {
+        Expression::FunctionCall { args, .. } => {
+            for argument in args {
+                rewrite_constant_expression(argument, locals, local_constants, namespaces, true)?;
+            }
+        }
+        Expression::BinaryOp { left, right, .. } => {
+            rewrite_constant_expression(left, locals, local_constants, namespaces, true)?;
+            rewrite_constant_expression(right, locals, local_constants, namespaces, true)?;
+        }
+        Expression::UnaryOp { operand, .. } | Expression::Cast { expr: operand, .. } => {
+            rewrite_constant_expression(operand, locals, local_constants, namespaces, true)?;
+        }
+        Expression::StructInit { fields, .. } => {
+            for (_, value) in fields {
+                rewrite_constant_expression(value, locals, local_constants, namespaces, true)?;
+            }
+        }
+        Expression::EnumInit { args, .. } => {
+            for argument in args {
+                rewrite_constant_expression(argument, locals, local_constants, namespaces, true)?;
+            }
+        }
+        Expression::FieldAccess { object, .. } => {
+            rewrite_constant_expression(object, locals, local_constants, namespaces, false)?;
+        }
+        Expression::Assign { target, value } => {
+            rewrite_constant_expression(target, locals, local_constants, namespaces, true)?;
+            rewrite_constant_expression(value, locals, local_constants, namespaces, true)?;
+        }
+        Expression::Literal(_) | Expression::Identifier(_) | Expression::Res => {}
+    }
+    Ok(())
+}
+
 fn rewrite_function_calls(
     function: &mut FunctionDecl,
     rewrite_name: &mut impl FnMut(&mut String) -> Result<(), CliError>,
+) -> Result<(), CliError> {
+    rewrite_function_calls_and_values(function, rewrite_name, &mut |_| Ok(()))
+}
+
+fn rewrite_function_calls_and_values(
+    function: &mut FunctionDecl,
+    rewrite_name: &mut impl FnMut(&mut String) -> Result<(), CliError>,
+    rewrite_value: &mut impl FnMut(&mut Expression) -> Result<(), CliError>,
 ) -> Result<(), CliError> {
     for expression in function
         .contracts
@@ -1680,68 +2685,87 @@ fn rewrite_function_calls(
         .iter_mut()
         .chain(function.contracts.ensures.iter_mut())
     {
-        rewrite_expression_calls(expression, rewrite_name)?;
+        rewrite_expression_calls_and_values(expression, rewrite_name, rewrite_value)?;
     }
     for statement in &mut function.body {
-        rewrite_statement_calls(statement, rewrite_name)?;
+        rewrite_statement_calls_and_values(statement, rewrite_name, rewrite_value)?;
     }
     Ok(())
 }
 
-fn rewrite_statement_calls(
+fn rewrite_statement_calls_and_values(
     statement: &mut Statement,
     rewrite_name: &mut impl FnMut(&mut String) -> Result<(), CliError>,
+    rewrite_value: &mut impl FnMut(&mut Expression) -> Result<(), CliError>,
 ) -> Result<(), CliError> {
     match statement {
         Statement::VarDecl(variable) => {
             if let Some(expression) = &mut variable.initializer {
-                rewrite_expression_calls(expression, rewrite_name)?;
+                rewrite_expression_calls_and_values(expression, rewrite_name, rewrite_value)?;
             }
         }
         Statement::Assignment { value, .. }
         | Statement::Expression(value)
         | Statement::Return(Some(value))
         | Statement::Assert(value)
-        | Statement::Panic(value) => rewrite_expression_calls(value, rewrite_name)?,
+        | Statement::Panic(value) => {
+            rewrite_expression_calls_and_values(value, rewrite_name, rewrite_value)?
+        }
         Statement::If(statement) => {
-            rewrite_expression_calls(&mut statement.condition, rewrite_name)?;
+            rewrite_expression_calls_and_values(
+                &mut statement.condition,
+                rewrite_name,
+                rewrite_value,
+            )?;
             for nested in &mut statement.then_block {
-                rewrite_statement_calls(nested, rewrite_name)?;
+                rewrite_statement_calls_and_values(nested, rewrite_name, rewrite_value)?;
             }
             for (condition, block) in &mut statement.elif_blocks {
-                rewrite_expression_calls(condition, rewrite_name)?;
+                rewrite_expression_calls_and_values(condition, rewrite_name, rewrite_value)?;
                 for nested in block {
-                    rewrite_statement_calls(nested, rewrite_name)?;
+                    rewrite_statement_calls_and_values(nested, rewrite_name, rewrite_value)?;
                 }
             }
             if let Some(block) = &mut statement.else_block {
                 for nested in block {
-                    rewrite_statement_calls(nested, rewrite_name)?;
+                    rewrite_statement_calls_and_values(nested, rewrite_name, rewrite_value)?;
                 }
             }
         }
         Statement::While(statement) => {
-            rewrite_expression_calls(&mut statement.condition, rewrite_name)?;
+            rewrite_expression_calls_and_values(
+                &mut statement.condition,
+                rewrite_name,
+                rewrite_value,
+            )?;
             for nested in &mut statement.body {
-                rewrite_statement_calls(nested, rewrite_name)?;
+                rewrite_statement_calls_and_values(nested, rewrite_name, rewrite_value)?;
             }
         }
         Statement::For(statement) => {
-            rewrite_expression_calls(&mut statement.iterator, rewrite_name)?;
+            rewrite_expression_calls_and_values(
+                &mut statement.iterator,
+                rewrite_name,
+                rewrite_value,
+            )?;
             if let Some(end) = &mut statement.range_end {
-                rewrite_expression_calls(end, rewrite_name)?;
+                rewrite_expression_calls_and_values(end, rewrite_name, rewrite_value)?;
             }
             for nested in &mut statement.body {
-                rewrite_statement_calls(nested, rewrite_name)?;
+                rewrite_statement_calls_and_values(nested, rewrite_name, rewrite_value)?;
             }
         }
         Statement::Match(statement) => {
-            rewrite_expression_calls(&mut statement.subject, rewrite_name)?;
+            rewrite_expression_calls_and_values(
+                &mut statement.subject,
+                rewrite_name,
+                rewrite_value,
+            )?;
             for arm in &mut statement.arms {
                 if let crate::parser::ast::Pattern::Guard(_, guard) = &mut arm.pattern {
-                    rewrite_expression_calls(guard, rewrite_name)?;
+                    rewrite_expression_calls_and_values(guard, rewrite_name, rewrite_value)?;
                 }
-                rewrite_expression_calls(&mut arm.body, rewrite_name)?;
+                rewrite_expression_calls_and_values(&mut arm.body, rewrite_name, rewrite_value)?;
             }
         }
         Statement::Return(None) | Statement::Break | Statement::Continue => {}
@@ -1749,40 +2773,42 @@ fn rewrite_statement_calls(
     Ok(())
 }
 
-fn rewrite_expression_calls(
+fn rewrite_expression_calls_and_values(
     expression: &mut Expression,
     rewrite_name: &mut impl FnMut(&mut String) -> Result<(), CliError>,
+    rewrite_value: &mut impl FnMut(&mut Expression) -> Result<(), CliError>,
 ) -> Result<(), CliError> {
+    rewrite_value(expression)?;
     match expression {
         Expression::FunctionCall { name, args } => {
             rewrite_name(name)?;
             for argument in args {
-                rewrite_expression_calls(argument, rewrite_name)?;
+                rewrite_expression_calls_and_values(argument, rewrite_name, rewrite_value)?;
             }
         }
         Expression::BinaryOp { left, right, .. } => {
-            rewrite_expression_calls(left, rewrite_name)?;
-            rewrite_expression_calls(right, rewrite_name)?;
+            rewrite_expression_calls_and_values(left, rewrite_name, rewrite_value)?;
+            rewrite_expression_calls_and_values(right, rewrite_name, rewrite_value)?;
         }
         Expression::UnaryOp { operand, .. } | Expression::Cast { expr: operand, .. } => {
-            rewrite_expression_calls(operand, rewrite_name)?;
+            rewrite_expression_calls_and_values(operand, rewrite_name, rewrite_value)?;
         }
         Expression::StructInit { fields, .. } => {
             for (_, value) in fields {
-                rewrite_expression_calls(value, rewrite_name)?;
+                rewrite_expression_calls_and_values(value, rewrite_name, rewrite_value)?;
             }
         }
         Expression::EnumInit { args, .. } => {
             for argument in args {
-                rewrite_expression_calls(argument, rewrite_name)?;
+                rewrite_expression_calls_and_values(argument, rewrite_name, rewrite_value)?;
             }
         }
         Expression::FieldAccess { object, .. } => {
-            rewrite_expression_calls(object, rewrite_name)?;
+            rewrite_expression_calls_and_values(object, rewrite_name, rewrite_value)?;
         }
         Expression::Assign { target, value } => {
-            rewrite_expression_calls(target, rewrite_name)?;
-            rewrite_expression_calls(value, rewrite_name)?;
+            rewrite_expression_calls_and_values(target, rewrite_name, rewrite_value)?;
+            rewrite_expression_calls_and_values(value, rewrite_name, rewrite_value)?;
         }
         Expression::Literal(_) | Expression::Identifier(_) | Expression::Res => {}
     }
@@ -1806,11 +2832,13 @@ fn find_project_config(input: &Path) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-// Parser limitado al formato de configuración admitido por noa.
+// Parser acotado al subconjunto TOML admitido por noa.
 fn parse_simple_toml(text: &str) -> Result<FileConfig, CliError> {
     let mut cfg = FileConfig::default();
     let mut section = String::new();
     let mut dependency: Option<DependencyBuilder> = None;
+    let mut binary: Option<BinaryBuilder> = None;
+    let mut library: Option<LibraryBuilder> = None;
     let mut dependency_sections = HashSet::new();
 
     for (lineno, raw) in text.lines().enumerate() {
@@ -1821,16 +2849,43 @@ fn parse_simple_toml(text: &str) -> Result<FileConfig, CliError> {
         }
 
         if line.starts_with('[') {
+            if let Some(builder) = dependency.take() {
+                push_dependency(builder, &mut cfg.build.external_libraries)?;
+            }
+            if let Some(builder) = binary.take() {
+                cfg.bins.push(finish_binary(builder)?);
+            }
+            if let Some(builder) = library.take() {
+                if cfg.library.is_some() {
+                    return Err(CliError::config(format!(
+                        "noa.toml:{}: solo se permite una tabla [lib]",
+                        line_number
+                    )));
+                }
+                cfg.library = Some(finish_library(builder)?);
+            }
+
+            if line == "[[bin]]" {
+                section = "bin".to_string();
+                binary = Some(BinaryBuilder {
+                    line: line_number,
+                    ..BinaryBuilder::default()
+                });
+                continue;
+            }
             if line.starts_with("[[") || !line.ends_with(']') {
                 return Err(CliError::config(format!(
                     "noa.toml:{}: sección inválida",
                     line_number
                 )));
             }
-            if let Some(builder) = dependency.take() {
-                push_dependency(builder, &mut cfg.external_libraries)?;
-            }
             section = line[1..line.len() - 1].trim().to_string();
+            if section == "lib" {
+                library = Some(LibraryBuilder {
+                    line: line_number,
+                    ..LibraryBuilder::default()
+                });
+            }
             if let Some(section_name) = section.strip_prefix("dependencies.") {
                 if section_name.is_empty() || !dependency_sections.insert(section_name.to_string())
                 {
@@ -1872,41 +2927,170 @@ fn parse_simple_toml(text: &str) -> Result<FileConfig, CliError> {
             continue;
         }
 
-        if !section.is_empty() && section != "build" && section != "commands" {
+        if let Some(builder) = binary.as_mut() {
+            match key {
+                "name" => builder.name = Some(parse_toml_string(raw_value, line_number)?),
+                "path" => {
+                    builder.path = Some(PathBuf::from(parse_toml_string(raw_value, line_number)?))
+                }
+                _ => set_build_config(&mut builder.build, key, raw_value, line_number)?,
+            }
             continue;
         }
-        let val = raw_value.trim_matches('"');
-        match key {
-            "opt" => {
-                cfg.opt = Some(val.parse::<u8>().map_err(|_| {
-                    CliError::config(format!("noa.toml:{}: opt inválido", line_number))
-                })?)
+
+        if let Some(builder) = library.as_mut() {
+            match key {
+                "name" => builder.name = Some(parse_toml_string(raw_value, line_number)?),
+                "path" => {
+                    builder.path = Some(PathBuf::from(parse_toml_string(raw_value, line_number)?))
+                }
+                "output" => {
+                    builder.output = Some(PathBuf::from(parse_toml_string(raw_value, line_number)?))
+                }
+                _ => set_build_config(&mut builder.build, key, raw_value, line_number)?,
             }
-            "nc_opt" => {
-                cfg.nc_opt = Some(val.parse::<u8>().map_err(|_| {
-                    CliError::config(format!("noa.toml:{}: nc_opt inválido", line_number))
-                })?)
-            }
-            "target_dir" => cfg.target_dir = Some(PathBuf::from(val)),
-            "output" => cfg.output = Some(PathBuf::from(val)),
-            "emit_nc" => cfg.emit_nc = Some(PathBuf::from(val)),
-            "emit_ll" => cfg.emit_ll = Some(PathBuf::from(val)),
-            "no_verify" => cfg.no_verify = Some(parse_bool(val, line_number)?),
-            "no_naodo" => cfg.no_naodo = Some(parse_bool(val, line_number)?),
-            "no_sema" => cfg.no_sema = Some(parse_bool(val, line_number)?),
-            "no_nc" => cfg.no_nc = Some(parse_bool(val, line_number)?),
-            "no_verify_nc" => cfg.no_verify_nc = Some(parse_bool(val, line_number)?),
-            "keep_temps" => cfg.keep_temps = Some(parse_bool(val, line_number)?),
-            "ll_only" => cfg.ll_only = Some(parse_bool(val, line_number)?),
-            _ => {
-                // Ignorar claves desconocidas para compatibilidad futura.
-            }
+            continue;
+        }
+
+        let val = raw_value.trim_matches('"').to_string();
+        match section.as_str() {
+            "package" => match key {
+                "name" => cfg.package_name = Some(parse_toml_string(raw_value, line_number)?),
+                "version" => cfg.package_version = Some(parse_toml_string(raw_value, line_number)?),
+                _ => {}
+            },
+            "build" | "commands" | "" => set_build_config(&mut cfg.build, key, &val, line_number)?,
+            _ => {}
         }
     }
+
     if let Some(builder) = dependency {
-        push_dependency(builder, &mut cfg.external_libraries)?;
+        push_dependency(builder, &mut cfg.build.external_libraries)?;
+    }
+    if let Some(builder) = binary {
+        cfg.bins.push(finish_binary(builder)?);
+    }
+    if let Some(builder) = library {
+        if cfg.library.is_some() {
+            return Err(CliError::config(format!(
+                "noa.toml:{}: solo se permite una tabla [lib]",
+                builder.line
+            )));
+        }
+        cfg.library = Some(finish_library(builder)?);
     }
     Ok(cfg)
+}
+
+fn set_build_config(
+    cfg: &mut BuildConfig,
+    key: &str,
+    value: &str,
+    line_number: usize,
+) -> Result<(), CliError> {
+    let val = value.trim_matches('"');
+    match key {
+        "opt" => {
+            cfg.opt =
+                Some(val.parse::<u8>().map_err(|_| {
+                    CliError::config(format!("noa.toml:{}: opt inválido", line_number))
+                })?)
+        }
+        "nc_opt" => {
+            cfg.nc_opt = Some(val.parse::<u8>().map_err(|_| {
+                CliError::config(format!("noa.toml:{}: nc_opt inválido", line_number))
+            })?)
+        }
+        "target_dir" | "output_dir" => cfg.target_dir = Some(PathBuf::from(val)),
+        "output" => cfg.output = Some(PathBuf::from(val)),
+        "emit_nc" => cfg.emit_nc = Some(PathBuf::from(val)),
+        "emit_ll" => cfg.emit_ll = Some(PathBuf::from(val)),
+        "no_verify" => cfg.no_verify = Some(parse_bool(val, line_number)?),
+        "no_naodo" => cfg.no_naodo = Some(parse_bool(val, line_number)?),
+        "no_sema" => cfg.no_sema = Some(parse_bool(val, line_number)?),
+        "no_nc" => cfg.no_nc = Some(parse_bool(val, line_number)?),
+        "no_verify_nc" => cfg.no_verify_nc = Some(parse_bool(val, line_number)?),
+        "keep_temps" => cfg.keep_temps = Some(parse_bool(val, line_number)?),
+        "ll_only" => cfg.ll_only = Some(parse_bool(val, line_number)?),
+        _ => {}
+    }
+    Ok(())
+}
+
+fn finish_binary(builder: BinaryBuilder) -> Result<BinaryTarget, CliError> {
+    let name = builder.name.ok_or_else(|| {
+        CliError::config(format!(
+            "noa.toml:{}: falta 'name' en [[bin]]",
+            builder.line
+        ))
+    })?;
+    let path = builder.path.ok_or_else(|| {
+        CliError::config(format!(
+            "noa.toml:{}: falta 'path' en [[bin]]",
+            builder.line
+        ))
+    })?;
+    validate_target_name(&name, builder.line)?;
+    validate_target_path(&path, "bin", builder.line)?;
+    Ok(BinaryTarget {
+        name,
+        path,
+        build: builder.build,
+    })
+}
+
+fn finish_library(builder: LibraryBuilder) -> Result<LibraryTarget, CliError> {
+    let name = builder.name.ok_or_else(|| {
+        CliError::config(format!("noa.toml:{}: falta 'name' en [lib]", builder.line))
+    })?;
+    let path = builder.path.ok_or_else(|| {
+        CliError::config(format!("noa.toml:{}: falta 'path' en [lib]", builder.line))
+    })?;
+    validate_target_name(&name, builder.line)?;
+    validate_target_path(&path, "lib", builder.line)?;
+    Ok(LibraryTarget {
+        name,
+        path,
+        output: builder.output,
+        build: builder.build,
+    })
+}
+
+fn validate_target_name(name: &str, line_number: usize) -> Result<(), CliError> {
+    if name.is_empty()
+        || !name.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '_' || character == '-'
+        })
+    {
+        return Err(CliError::config(format!(
+            "noa.toml:{}: nombre de target inválido '{}'",
+            line_number, name
+        )));
+    }
+    Ok(())
+}
+
+fn validate_target_path(path: &Path, target: &str, line_number: usize) -> Result<(), CliError> {
+    let valid_extension = match target {
+        "bin" => path
+            .extension()
+            .is_some_and(|ext| ext == "noa" || ext == "nc"),
+        "lib" => path.extension().is_some_and(|ext| ext == "noa"),
+        _ => false,
+    };
+    if !valid_extension {
+        return Err(CliError::config(format!(
+            "noa.toml:{}: la ruta de {} debe terminar en {}",
+            line_number,
+            target,
+            if target == "bin" {
+                ".noa o .nc"
+            } else {
+                ".noa"
+            }
+        )));
+    }
+    Ok(())
 }
 
 fn parse_toml_string(value: &str, lineno: usize) -> Result<String, CliError> {
@@ -2033,7 +3217,7 @@ mod tests {
         resolve_standard_library_imports, resolve_standard_library_imports_from,
     };
     use crate::lexer::Lexer;
-    use crate::parser::ast::{Declaration, ModuleItem};
+    use crate::parser::ast::{Declaration, Expression, Literal, ModuleItem, Statement};
     use crate::parser::Parser;
     use std::path::PathBuf;
 
@@ -2173,10 +3357,54 @@ fn main() { print(Str(abs(Int("-7")))); }"#;
         let mut parser = Parser::new(Lexer::new("import Lib::sys; fn main() {}"));
         let (program, libraries, _) =
             resolve_standard_library_imports(parser.parse_program().unwrap()).unwrap();
-        assert!(libraries
-            .iter()
-            .any(|path| path.ends_with("lib/sys/_sys.c")));
+        assert!(libraries.iter().any(|path| path.ends_with("sys/_sys.c")));
         assert!(program.items.iter().any(|item| matches!(item, ModuleItem::Declaration(Declaration::Function(f)) if f.name == "__noa_lib_sys__mod__pid")));
+    }
+
+    #[test]
+    fn ncgame_resolves_nested_calls_constants_and_driver_linkage() {
+        let lib_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lib");
+        let source = r#"import Lib::ncgame;
+fn main() {
+    var started: i64 = ncgame.display.init("test", 320, 200);
+    var up: i64 = ncgame.key.K_UP;
+}"#;
+        let (program, sources, libraries) = resolve_full_in(&lib_root, source).unwrap();
+        assert!(sources
+            .iter()
+            .any(|path| path.ends_with("ncgame/driver/_ncgame.c")));
+        assert!(libraries.contains(&"SDL2_image".to_string()));
+        assert!(libraries.contains(&"SDL2".to_string()));
+
+        let main = program
+            .items
+            .iter()
+            .find_map(|item| match item {
+                ModuleItem::Declaration(Declaration::Function(function))
+                    if function.name == "main" =>
+                {
+                    Some(function)
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(matches!(
+            &main.body[0],
+            Statement::VarDecl(variable)
+                if matches!(
+                    &variable.initializer,
+                    Some(Expression::FunctionCall { name, .. })
+                        if name == "__noa_lib_ncgame__core__display__init"
+                )
+        ));
+        assert!(matches!(
+            &main.body[1],
+            Statement::VarDecl(variable)
+                if matches!(
+                    &variable.initializer,
+                    Some(Expression::Literal(Literal::Number(value))) if value == "82"
+                )
+        ));
     }
 
     #[test]
@@ -2412,15 +3640,15 @@ search = "vendor/lib"
         )
         .unwrap();
 
-        assert_eq!(config.opt, Some(2));
-        assert_eq!(config.target_dir, Some(PathBuf::from("artifacts")));
-        assert_eq!(config.output, Some(PathBuf::from("../bin/tool")));
-        assert_eq!(config.external_libraries.len(), 1);
-        assert_eq!(config.external_libraries[0].name, "zlib");
-        assert_eq!(config.external_libraries[0].version, "1.3.1");
-        assert_eq!(config.external_libraries[0].link, "z");
+        assert_eq!(config.build.opt, Some(2));
+        assert_eq!(config.build.target_dir, Some(PathBuf::from("artifacts")));
+        assert_eq!(config.build.output, Some(PathBuf::from("../bin/tool")));
+        assert_eq!(config.build.external_libraries.len(), 1);
+        assert_eq!(config.build.external_libraries[0].name, "zlib");
+        assert_eq!(config.build.external_libraries[0].version, "1.3.1");
+        assert_eq!(config.build.external_libraries[0].link, "z");
         assert_eq!(
-            config.external_libraries[0].search,
+            config.build.external_libraries[0].search,
             Some(PathBuf::from("vendor/lib"))
         );
     }

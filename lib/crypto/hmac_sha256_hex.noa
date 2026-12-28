@@ -1,0 +1,5 @@
+extern "C" fn noa_crypto_hmac_sha256_hex_string(key: string, msg: string) -> string;
+
+pub fn hmac_sha256_hex(borrow key: string, borrow msg: string) -> string {
+    return noa_crypto_hmac_sha256_hex_string(key, msg);
+}

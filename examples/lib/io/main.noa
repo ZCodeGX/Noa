@@ -1,0 +1,9 @@
+import Lib::free;
+import Lib::io;
+import Lib::print;
+
+fn main() {
+    var name: string = io.input("Tu nombre: ");
+    print("Hola, ", name, "\n");
+    free(name);
+}

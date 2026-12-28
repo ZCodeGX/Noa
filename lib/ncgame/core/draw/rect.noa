@@ -1,0 +1,11 @@
+extern "C" fn noa_ncgame_drv_rect(
+    x: i64, y: i64, width: i64, height: i64,
+    r: i64, g: i64, b: i64, filled: bool
+);
+
+pub fn rect(
+    x: i64, y: i64, width: i64, height: i64,
+    r: i64, g: i64, b: i64, filled: bool
+) {
+    noa_ncgame_drv_rect(x, y, width, height, r, g, b, filled);
+}

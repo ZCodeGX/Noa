@@ -1,0 +1,8 @@
+import Lib::Str;
+import Lib::print;
+
+extern "C" fn demo_sum(left: i64, right: i64) -> i64;
+
+fn main() {
+    print("suma Noa exportada=", Str(demo_sum(20, 22)), "\n");
+}

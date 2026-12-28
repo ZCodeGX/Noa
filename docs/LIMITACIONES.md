@@ -62,6 +62,8 @@ exportarlo con ABI C cuando la declaración Noa usa `extern "C"`.
 - Iteración `for` sobre colecciones (solo se admiten rangos numéricos).
 - Payloads de enum `string` o compuestos e interoperabilidad de
   structs/enums mediante `extern "C"`.
+- Los targets `[lib]` generan `.a` y `.so` solo en Linux; los consumidores
+  Noa deben declarar manualmente las firmas exportadas con `extern "C"`.
 - Sombreado de una variable exterior en un bloque anidado; el análisis
   noaDO aún impone límites.
 - Postcondiciones (`post`) demostradas y verificación matemática general.
@@ -69,6 +71,8 @@ exportarlo con ABI C cuando la declaración Noa usa `extern "C"`.
 - Diagnósticos con ubicación precisa, depurador y soporte maduro de
   editor.
 - APIs de sistema y biblioteca estándar portable sin dependencias C.
+- `Lib::ncgame` depende de SDL2 y SDL2_image, mantiene un único contexto SDL
+  global y no debe compartir el ciclo de vida con `Lib::zgx`.
 
 Las limitaciones cambian a medida que se desarrolla el compilador. El
 diagnóstico emitido por la revisión compilada es la autoridad para saber

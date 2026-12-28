@@ -1,0 +1,5 @@
+extern "C" fn noa_ncgame_drv_init(title: string, width: i64, height: i64) -> i64;
+
+pub fn init(title: string, width: i64, height: i64) -> i64 {
+    return noa_ncgame_drv_init(title, width, height);
+}

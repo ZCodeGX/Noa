@@ -1,0 +1,8 @@
+import Lib::ncgame::core::event::poll;
+import Lib::ncgame::core::event::quit_requested;
+import Lib::ncgame::core::event::key_down;
+import Lib::ncgame::core::event::key_pressed;
+import Lib::ncgame::core::event::key_released;
+import Lib::ncgame::core::event::mouse_x;
+import Lib::ncgame::core::event::mouse_y;
+import Lib::ncgame::core::event::mouse_down;

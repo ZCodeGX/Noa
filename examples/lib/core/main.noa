@@ -1,0 +1,29 @@
+import Lib::Bool;
+import Lib::Float;
+import Lib::Int;
+import Lib::Str;
+import Lib::abs;
+import Lib::free;
+import Lib::len;
+import Lib::max;
+import Lib::min;
+import Lib::print;
+
+fn main() {
+    var enabled: bool = Bool(1);
+    var count: i64 = Int(7.8);
+    var ratio: float = Float(7);
+    var count_text: string = Str(count);
+
+    if enabled {
+        print("enabled=true\n");
+    } else {
+        print("enabled=false\n");
+    }
+    print("count=", count, " abs(-7)=", abs(-7), "\n");
+    print("ratio=", ratio, " len(Noa)=", len("Noa"), "\n");
+    print("min=", min(3, 8), " max=", max(3, 8), "\n");
+    print("count as text=", count_text, "\n");
+
+    free(count_text);
+}

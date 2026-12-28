@@ -1,0 +1,5 @@
+extern "C" fn noa_crypto_last_error() -> string;
+
+pub fn last_error() -> string {
+    return noa_crypto_last_error();
+}

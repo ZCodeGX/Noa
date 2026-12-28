@@ -1,6 +1,6 @@
 extern "C" fn strlen(text: string) -> i64;
 extern "C" fn noa_str_byte(text: string, index: i64) -> i32;
-pub fn starts_with(text: string, prefix: string) -> bool {
+pub fn starts_with(borrow text: string, borrow prefix: string) -> bool {
     var total: i64 = strlen(text);
     var size: i64 = strlen(prefix);
     if size > total {

@@ -1,0 +1,9 @@
+import Lib::math;
+import Lib::math::trig;
+import Lib::print;
+
+fn main() {
+    print("sqrt(81)=", math.sqrt(81.0), "\n");
+    print("2^8=", math.pow(2.0, 8.0), "\n");
+    print("pi=", math.pi(), " sin(0.5)=", trig.sin(0.5), "\n");
+}

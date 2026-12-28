@@ -1,0 +1,5 @@
+extern "C" fn noa_ncgame_drv_ticks() -> i64;
+
+pub fn ticks() -> i64 {
+    return noa_ncgame_drv_ticks();
+}

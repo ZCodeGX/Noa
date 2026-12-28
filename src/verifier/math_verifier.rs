@@ -19,11 +19,22 @@ type FunctionModifiers = HashMap<String, Vec<Vec<Option<MemoryModifier>>>>;
 
 /// Contexto de verificación matemática
 #[derive(Debug)]
-pub struct MathVerifier {}
+pub struct MathVerifier {
+    /// Posición (línea, columna) de la función/sentencia en curso; `Cell`
+    /// permite actualizarla sin cambiar las firmas `&self` de la verificación.
+    current_pos: std::cell::Cell<Option<(usize, usize)>>,
+}
 
 impl MathVerifier {
     pub fn new() -> Self {
-        MathVerifier {}
+        MathVerifier {
+            current_pos: std::cell::Cell::new(None),
+        }
+    }
+
+    /// Posición de la función/sentencia en curso al fallar la verificación.
+    pub fn current_position(&self) -> Option<(usize, usize)> {
+        self.current_pos.get()
     }
 
     pub fn verify_program(&self, program: &Program) -> Result<(), String> {
@@ -50,6 +61,20 @@ impl MathVerifier {
     }
 
     fn verify_function(
+        &self,
+        func: &FunctionDecl,
+        function_modifiers: &FunctionModifiers,
+    ) -> Result<(), String> {
+        let saved = self.current_pos.get();
+        self.current_pos.set(Some((func.line, func.col)));
+        let result = self.verify_function_inner(func, function_modifiers);
+        if result.is_ok() {
+            self.current_pos.set(saved);
+        }
+        result
+    }
+
+    fn verify_function_inner(
         &self,
         func: &FunctionDecl,
         function_modifiers: &FunctionModifiers,
@@ -90,7 +115,27 @@ impl MathVerifier {
         function_modifiers: &FunctionModifiers,
     ) -> Result<(), String> {
         for stmt in statements {
-            match stmt {
+            let saved = self.current_pos.get();
+            if let Some(pos) = stmt.position() {
+                self.current_pos.set(Some(pos));
+            }
+            let result = self.simulate_statement(stmt, state, func, function_modifiers);
+            if result.is_ok() {
+                self.current_pos.set(saved);
+            }
+            result?;
+        }
+        Ok(())
+    }
+
+    fn simulate_statement(
+        &self,
+        stmt: &Statement,
+        state: &mut HashMap<String, SymbolicValue>,
+        func: &FunctionDecl,
+        function_modifiers: &FunctionModifiers,
+    ) -> Result<(), String> {
+        match stmt {
                 Statement::VarDecl(var) => {
                     if let Some(init) = &var.initializer {
                         let val = self.evaluate_expr(init, state)?;
@@ -99,7 +144,7 @@ impl MathVerifier {
                         state.insert(var.name.clone(), SymbolicValue::Unknown);
                     }
                 }
-                Statement::Assignment { target, value } => {
+                Statement::Assignment { target, value, .. } => {
                     let val = self.evaluate_expr(value, state)?;
                     state.insert(target.clone(), val);
                 }
@@ -141,7 +186,6 @@ impl MathVerifier {
                     // el evaluador simbólico puede manejar las ramas (se omiten por brevedad)
                 }
             }
-        }
         Ok(())
     }
 
@@ -351,7 +395,7 @@ fn is_unit_counter_update(
     expected_operator: &BinaryOperator,
 ) -> bool {
     let (target, value) = match statement {
-        Statement::Assignment { target, value } => (target.as_str(), value),
+        Statement::Assignment { target, value, .. } => (target.as_str(), value),
         Statement::Expression(Expression::Assign { target, value }) => {
             let Expression::Identifier(target) = target.as_ref() else {
                 return false;
@@ -386,7 +430,7 @@ fn statement_assigns_name(
             .initializer
             .as_ref()
             .is_some_and(|expr| expression_assigns_name(expr, name, function_modifiers)),
-        Statement::Assignment { target, value } => {
+        Statement::Assignment { target, value, .. } => {
             target == name || expression_assigns_name(value, name, function_modifiers)
         }
         Statement::Expression(expr) | Statement::Assert(expr) | Statement::Panic(expr) => {

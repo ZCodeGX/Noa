@@ -1,0 +1,5 @@
+extern "C" fn noa_ncgame_drv_tex_load(path: string) -> i64;
+
+pub fn load(path: string) -> i64 {
+    return noa_ncgame_drv_tex_load(path);
+}

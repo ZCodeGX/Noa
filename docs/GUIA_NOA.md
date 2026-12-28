@@ -62,7 +62,8 @@ Necesitas:
 |---|---|
 | Rust y Cargo estables y recientes | Compilar el compilador (`Cargo.lock` usa la versión 4) |
 | Clang | Generar el ejecutable final |
-| SDL2 y SDL2_ttf (desarrollo) | Solo para `Lib::zgx` (ventanas); las pruebas completas también los usan |
+| SDL2 y SDL2_image (desarrollo) | Para `Lib::ncgame` (juegos 2D) |
+| SDL2 y SDL2_ttf (desarrollo) | Para `Lib::zgx` (ventanas) |
 
 Desde la raíz del repositorio:
 
@@ -71,6 +72,18 @@ cargo build
 ./target/debug/noac help
 ```
 
+Para instalar `noa` y `noac` y usarlos desde cualquier carpeta:
+
+```sh
+cargo install --path .
+noac help
+```
+
+Cargo los instala en `~/.cargo/bin`; asegúrate de que esa carpeta esté en
+`PATH`. La biblioteca estándar se incluye en el ejecutable y se extrae al
+directorio de datos del usuario al usarlo por primera vez, sin configurar
+`NOA_LIB`. Los cambios a `lib/` requieren recompilar el compilador.
+
 `noac` es el comando principal; `noa` es un alias. Para comprobar la instalación:
 
 ```sh
@@ -78,9 +91,20 @@ cargo test
 python3 tests/security_memory.py
 ```
 
-La biblioteca estándar vive en `lib/`.
+La biblioteca estándar vive en `lib/` en el repositorio y se embebe al
+compilar el compilador.
 
 ## 4. Tu primer programa
+
+Para crear un esqueleto en la carpeta actual, ejecuta:
+
+```sh
+noa new
+noa run
+```
+
+Se generan `noa.toml` y `src/main.noa` con un «Hola, mundo». No se crea una
+carpeta adicional ni se sobrescriben esos archivos si ya existen.
 
 Crea `hola.noa`:
 
@@ -285,7 +309,20 @@ fn main() {
 }
 ```
 
-`match` debe cubrir todas las variantes o incluir `_`. Cada rama es **una expresión**; si necesitas varios pasos, llama a una función.
+`match` debe cubrir todas las variantes o incluir `any`/un binding final. Cada
+rama es **una expresión**; si necesitas varios pasos, llama a una función.
+Además de variantes `enum`, acepta patrones literales `string`, `bool` y
+numéricos con signo. Los rangos numéricos usan límite inferior inclusivo y
+límite superior exclusivo (`inicio..fin`). Para valores que no son `enum`,
+añade un brazo final `any`:
+
+```noa
+match method {
+    "GET" => print("lectura"),
+    "POST" => print("escritura"),
+    any => print("otro")
+}
+```
 
 ## 9. Gestión de memoria
 
@@ -465,6 +502,104 @@ fn main() {
 }
 ```
 
+### Lib::url
+
+`path_only(url)`, `query_string(url)`, `query_get(url, clave)`,
+`join_path(base, segmento)` y `decode(texto)` son helpers básicos de URL.
+`decode` convierte `+` y un subconjunto común de escapes (`%20`, `%2F`,
+`%3A`, `%3F`, `%26`, `%3D`, `%25`, en mayúsculas o minúsculas cuando aplica);
+no es un decodificador percent-encoding completo. Los resultados son cadenas
+dinámicas: libéralos con `Lib::free`.
+
+```noa
+import Lib::url;
+import Lib::free;
+import Lib::print;
+
+fn main() {
+    var raw: string = "/buscar?q=hola%20noa&page=2";
+    var path: string = url.path_only(raw);
+    var query: string = url.query_get(raw, "q");
+    print(path, " | ", query, "\n");
+    free(path);
+    free(query);
+}
+```
+
+### Lib::crypto
+
+`Lib::crypto` usa OpenSSL (`libcrypto`) para generar bytes aleatorios,
+calcular SHA-256 y HMAC-SHA-256, comparar cadenas y cifrar con AES-256-GCM.
+Al importar el paquete, `noac` enlaza `-lcrypto`; el sistema necesita los
+headers y la biblioteca de desarrollo de OpenSSL.
+
+```noa
+import Lib::crypto;
+import Lib::free;
+import Lib::print;
+
+fn main() {
+    var mac: string = crypto.hmac_sha256_hex("clave compartida", "mensaje");
+    print("válida: ", crypto.verify_sig("clave compartida", "mensaje", mac), "\n");
+    free(mac);
+}
+```
+
+`verify_sig` verifica un HMAC con clave compartida, no una firma de clave
+pública. `random_hex(n)` devuelve `2*n` dígitos hexadecimales generados por
+OpenSSL; `sha256_hex`, `hmac_sha256_hex`, `hex_encode`,
+`aes256_gcm_encrypt` y `aes256_gcm_decrypt` devuelven cadenas dinámicas que
+deben liberarse con `Lib::free`. Las claves AES se pasan como 64 dígitos
+hexadecimales. El cifrado devuelve el nonce aleatorio de 12 bytes, el texto
+cifrado y el tag GCM de 16 bytes, todo codificado en hexadecimal. No cambies
+ni reutilices ese nonce con la misma clave.
+
+Los errores de las funciones que devuelven cadenas se indican con `""`;
+consulta `crypto.last_error()` inmediatamente y libera también esa cadena.
+La API recibe cadenas terminadas en NUL, así que no sirve para datos binarios
+con bytes NUL. El descifrado rechaza texto plano que contenga NUL y cualquier
+fallo de autenticación. `ct_eq` evita comparar el contenido byte a byte con
+salida temprana cuando las longitudes coinciden; la longitud se compara antes
+y debe considerarse pública.
+
+No uses SHA-256 directo para almacenar contraseñas: esta biblioteca aún no
+incluye un KDF para contraseñas.
+
+### Lib::env
+
+`Lib::env` carga pares `CLAVE=VALOR` desde texto o un archivo, ignora líneas
+vacías, comentarios que empiezan por `#` y líneas sin `=`, y quita comillas
+simples/dobles envolventes. Conserva los `=` adicionales dentro del valor;
+las claves repetidas quedan con el último valor. Acepta LF y CRLF.
+
+```noa
+import Lib::env;
+import Lib::dict;
+import Lib::free;
+import Lib::print;
+
+fn main() {
+    var config: string = env.load_file(".env");
+    var host: string = env.get_or(config, "HOST", "127.0.0.1");
+    print("host=", host, "\n");
+    free(host);
+    dict.destroy(config);
+}
+```
+
+`load_text(text)` también permite cargar configuración desde memoria.
+`get_or` devuelve siempre una cadena dinámica, incluso para el valor por
+defecto; libérala con `Lib::free`. Un valor vacío usa el fallback. No elimina
+comentarios al final de línea ni procesa escapes o expansión de variables.
+`Lib::io::read_text` representa tanto un archivo vacío como un error de
+lectura con `""`, por lo que `load_file` devuelve un mapa vacío en ambos casos.
+
+Limitación heredada de `Lib::dict`: destruir el mapa no libera las cadenas de
+claves/valores y reemplazar una clave puede dejar sus cadenas anteriores
+asignadas. La implementación de `Lib::env` no agrega C; por ello, no la uses
+para cargar repetidamente mapas grandes ni como almacén de secretos que
+requieran borrado seguro de memoria.
+
 ### Lib::math
 
 `sqrt`, `pow(base, exp)`, `floor`, `ceil`, `round`, `clamp(v, min, max)`, `pi()`, `e()`, `sin`, `cos`, `tan`.
@@ -554,7 +689,8 @@ fn main() {
 
 ### Lib::sys
 
-- Argumentos y proceso: `argc()`, `arg(i)`, `exit(codigo)`, `pid()`.
+- Argumentos y proceso: `argc()`, `arg(i)`, `exit(codigo)`, `pid()`,
+  `clear()` (limpia la pantalla con secuencias ANSI).
 - Entorno: `getenv`, `setenv`, `unsetenv`, `os()`, `hostname()`.
 - Archivos: `exists`, `is_dir`, `mkdir`, `rm`, `cwd`, `chdir`.
 - Comandos: `cmd(texto)`. Ejecuta en la terminal del sistema: **nunca le pases texto de un usuario sin validar**.
@@ -568,6 +704,111 @@ fn main() {
     print("\n");
 }
 ```
+
+### Lib::random
+
+Usa MT19937, el mismo generador que `random` de Python. Con `seed(i64)` y
+la misma secuencia de llamadas, produce los mismos resultados que
+`random.Random(seed)` para esas operaciones.
+
+- `random()` devuelve un `float` en `[0, 1)`.
+- `randint(a, b)` incluye ambos extremos; `randrange(start, stop)` excluye
+  `stop`.
+- `uniform(a, b)` devuelve un `float` entre los límites.
+- `getrandbits(k)` devuelve un `u64` para `0 <= k <= 64`.
+
+```noa
+import Lib::print;
+import Lib::random;
+
+fn main() {
+    seed(42);
+    print(random(), "\n");
+    print(randint(1, 6), "\n");
+}
+```
+
+### Lib::net
+
+`Lib::net` ofrece TCP sobre sockets POSIX de Linux: `listen(port)`,
+`accept(fd)`, `read(fd, max_bytes)`, `write(fd, texto)`, `close(fd)` y
+`connect(host, port)`. Los descriptores son `i64`; las operaciones que
+devuelven fd o cantidad retornan `-1` al fallar, y `close` retorna `false`.
+`read` retorna una cadena nula si falla. `last_error()` devuelve el detalle
+del último error; libera esa cadena con `Lib::free`.
+
+```noa
+import Lib::net;
+import Lib::free;
+import Lib::print;
+
+fn main() {
+    var server: i64 = net.listen(8080);
+    if server < 0 {
+        var error: string = net.last_error();
+        print(error, "\n");
+        free(error);
+        return;
+    }
+
+    var client: i64 = net.accept(server);
+    if client >= 0 {
+        var request: string = net.read(client, 1024);
+        var error: string = net.last_error();
+        if error == "" {
+            net.write(client, request);
+        } else {
+            print(error, "\n");
+        }
+        free(error);
+        free(request);
+        net.close(client);
+    }
+    net.close(server);
+}
+```
+
+`listen` se enlaza a todas las interfaces IPv4 (`0.0.0.0`); protege el
+puerto con el firewall adecuado. `read` recibe hasta el máximo indicado y
+puede devolver menos bytes; es para texto sin bytes NUL, no para datos
+binarios. Consulta la [guía de sockets](wiki/lib/net/sockets-y-errores.md)
+para los detalles de EOF, envíos parciales y errores.
+
+### Lib::http
+
+`Lib::http` analiza solicitudes HTTP/1.0 y HTTP/1.1 ya recibidas como texto,
+y genera respuestas con longitud del cuerpo en bytes UTF-8:
+`parse_request(raw)`, `method(raw)`, `path(raw)`, `header(raw, nombre)`,
+`body(raw)`, `response(status, content_type, body)`, `status_text(status)`,
+`ok_text`, `ok_json`, `not_found`, `bad_request` y `last_error`.
+Los getters devuelven cadenas dinámicas: libéralas con `Lib::free`.
+
+```noa
+import Lib::http;
+import Lib::net;
+import Lib::free;
+
+fn responder(client: i64) {
+    var raw: string = net.read(client, 4096);
+    if http.parse_request(raw) {
+        var path: string = http.path(raw);
+        var response: string = http.ok_text("Servidor Noa activo");
+        net.write(client, response);
+        free(path);
+        free(response);
+    }
+    free(raw);
+    net.close(client);
+}
+```
+
+La biblioteca estándar todavía no permite declarar structs en sus módulos,
+así que `parse_request` devuelve `bool` y los accesores reciben el texto
+original, no un `Request`. Debes acumular datos hasta recibir la cabecera
+completa antes de analizarla. La primera versión no valida `Content-Length`,
+no decodifica `Transfer-Encoding: chunked` ni implementa router, TLS o
+parámetros de consulta. Usa `last_error()` inmediatamente si `response`
+devuelve una cadena nula; libera también la cadena de error.
 
 ### Lib::time
 
@@ -588,6 +829,42 @@ fn main() {
 Requiere SDL2 y SDL2_ttf. Funciones: `window`, `label`, `label_sized`, `set_label`, `button`, `hourglass`, `set_hourglass`, `poll`, `render`, `is_open`, `set_title`, `close`, `last_error`, `version`.
 
 `poll` devuelve `0` si no pasó nada, `-1` al cerrar y el identificador del botón pulsado. Un bucle de eventos no cumple las reglas del verificador, así que hoy estos programas se compilan con `--no-verify`.
+
+### Lib::ncgame (juegos 2D)
+
+Requiere SDL2 y SDL2_image. `Lib::ncgame` exporta los submódulos
+`display`, `event`, `key`, `draw`, `surface` y `time`:
+
+```noa
+import Lib::ncgame;
+import Lib::print;
+
+fn main() {
+    var started: i64 = ncgame.display.init("Mi juego", 800, 600);
+    if started == 0 {
+        print(ncgame.display.last_error());
+    } else {
+        ncgame.display.clear(20, 24, 32);
+        ncgame.draw.rect(30, 30, 80, 50, 255, 180, 0, true);
+        ncgame.display.flip();
+        ncgame.display.quit();
+    }
+}
+```
+
+`init` devuelve `1` al crear la ventana o `0` si falla; en el segundo caso,
+consulta `display.last_error()`. Llama a `event.poll()` una vez por frame
+antes de consultar `key_pressed`/`key_released`. Las constantes
+`ncgame.key.K_UP`, `K_DOWN`, `K_LEFT`, `K_RIGHT`, `K_SPACE`, `K_ESCAPE`,
+`K_W`, `K_A`, `K_S` y `K_D` son scancodes SDL. `surface.load` carga formatos
+disponibles en SDL2_image y devuelve `0` ante un error; libera los handles
+con `surface.free`. `display.quit()` también libera texturas y relojes que
+sigan activos.
+
+El driver mantiene estado SDL entre llamadas. No mezcles el ciclo de vida de
+`ncgame` con `zgx` en el mismo proceso. Los bucles interactivos pueden
+requerir `--no-verify` mientras el verificador de terminación no pueda
+demostrar que terminan.
 
 ## 13. Usar código C
 
@@ -641,6 +918,7 @@ noac run archivo.noa [opciones] [-- argumentos]
 noac build archivo.noa [opciones]
 noac nc archivo.nc [opciones]
 noac help
+noac --version
 ```
 
 | Opción | Efecto |
@@ -651,6 +929,7 @@ noac help
 | `--keep-temps` | Conserva los intermedios |
 | `--ll-only` | Solo escribe el `.ll`, sin enlazar (solo `.nc`) |
 | `--config RUTA` | Usa un `noa.toml` concreto |
+| `--version`, `-v` | Muestra la versión del lenguaje |
 | `--link`, `-l`, `-L` | Enlaza código o bibliotecas |
 | `--no-verify`, `--no-naodo`, `--no-sema` | Desactiva comprobaciones |
 | `--force` | Continúa aunque falle una verificación |
@@ -663,13 +942,26 @@ formato se describe en [`wiki/arquitectura/nc-directo.md`](wiki/arquitectura/nc-
 
 ## 15. Proyectos y noa.toml
 
-El compilador busca `noa.toml` desde la carpeta del archivo hacia arriba.
+Sin indicar un archivo fuente, `noa build` y `noa run` buscan `noa.toml` desde
+la carpeta actual hacia arriba. El manifiesto declara el paquete y los
+targets:
 
 ```toml
+[package]
+name = "aplicacion"
+version = "0.1.0"
+
 [build]
-target_dir = "target"
-output = "bin/aplicacion"
+output_dir = "target"
 opt = 2
+
+[[bin]]
+name = "aplicacion"
+path = "src/main.noa"
+
+[lib]
+name = "milib"
+path = "src/lib.noa"
 
 [dependencies.libm]
 name = "libm"
@@ -677,7 +969,22 @@ version = "*"
 link = "m"
 ```
 
-`version` es informativo: Noa no descarga dependencias. Sin manifiesto, la salida va a `./target`. En `[build]` también admiten `emit_nc`, `emit_ll`, `keep_temps` y `ll_only` (equivale a `--ll-only`); los flags de la CLI mandan sobre el manifiesto.
+`[package]` requiere `name` y `version`. Se pueden declarar varios `[[bin]]`
+con rutas `.noa` o `.nc`; `noa build` compila todos y `noa run` ejecuta el
+único bin. Si hay varios, `noa run --bin nombre` elige cuál ejecutar. La ruta
+de salida predeterminada de cada ejecutable es `target/bin/<nombre>`.
+
+`[lib]` declara una biblioteca nativa `.noa`. Noa genera las variantes `.a`
+y `.so` en Linux y enlaza automáticamente la estática a los bins del proyecto.
+Para exportar una función, defínela como `pub extern "C" fn ... { ... }`; los
+bins consumidores la declaran con `extern "C" fn ...;`. Las funciones internas
+no se exportan.
+
+`opt`, `nc_opt` y `output` pueden sobrescribirse por bin en `[[bin]]`; en
+`[build]` se configuran valores globales y `output_dir` (alias de
+`target_dir`). `[dependencies.ID]`
+acepta `name`, `version`, `link` y opcionalmente `search`: Noa no descarga
+dependencias. Los flags de la CLI tienen prioridad sobre el manifiesto.
 
 ## 16. Solución de problemas
 

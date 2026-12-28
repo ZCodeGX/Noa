@@ -1,0 +1,5 @@
+extern "C" fn noa_ncgame_drv_clock_tick(clock_id: i64, fps: i64) -> float;
+
+pub fn clock_tick(clock_id: i64, fps: i64) -> float {
+    return noa_ncgame_drv_clock_tick(clock_id, fps);
+}

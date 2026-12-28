@@ -1,0 +1,4 @@
+extern "C" fn noa_random_random() -> float;
+pub fn random() -> float {
+    return noa_random_random();
+}

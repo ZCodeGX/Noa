@@ -1,0 +1,16 @@
+import Lib::free;
+import Lib::print;
+import Lib::str;
+
+fn main() {
+    var upper_text: string = str.upper("Noa");
+    var trimmed: string = str.trim("  hola  ");
+    var greeting: string = str.concat(trimmed, " mundo");
+
+    print(upper_text, " / ", greeting, "\n");
+    print("contiene mundo: ", str.contains(greeting, "mundo"), "\n");
+
+    free(upper_text);
+    free(trimmed);
+    free(greeting);
+}

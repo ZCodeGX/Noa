@@ -1,0 +1,35 @@
+import Lib::net::net_listen;
+import Lib::net::net_accept;
+import Lib::net::net_read;
+import Lib::net::net_write;
+import Lib::net::net_close;
+import Lib::net::net_connect;
+import Lib::net::net_last_error;
+
+pub fn listen(port: i64) -> i64 {
+    return net_listen(port);
+}
+
+pub fn accept(server_fd: i64) -> i64 {
+    return net_accept(server_fd);
+}
+
+pub fn read(fd: i64, max_bytes: i64) -> string {
+    return net_read(fd, max_bytes);
+}
+
+pub fn write(fd: i64, data: string) -> i64 {
+    return net_write(fd, data);
+}
+
+pub fn close(fd: i64) -> bool {
+    return net_close(fd);
+}
+
+pub fn connect(host: string, port: i64) -> i64 {
+    return net_connect(host, port);
+}
+
+pub fn last_error() -> string {
+    return net_last_error();
+}

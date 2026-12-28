@@ -1,0 +1,44 @@
+import Lib::len;
+import Lib::free;
+import Lib::str::concat;
+import Lib::str::index_of;
+import Lib::str::substr;
+import Lib::url::decode;
+import Lib::url::query_string;
+
+pub fn query_get(borrow raw_url: string, borrow key: string) -> string {
+    if len(key) == 0 {
+        return substr(raw_url, 0, 0);
+    }
+    var query: string = query_string(raw_url);
+    var prefixed_query: string = concat("&", query);
+    var key_prefix: string = concat("&", key);
+    var needle: string = concat(key_prefix, "=");
+    var position: i64 = index_of(prefixed_query, needle);
+    free(query);
+    free(key_prefix);
+    if position < 0 {
+        free(prefixed_query);
+        free(needle);
+        return substr(raw_url, 0, 0);
+    }
+
+    var value_start: i64 = position + len(needle);
+    var remaining: string = substr(
+        prefixed_query,
+        value_start,
+        len(prefixed_query) - value_start
+    );
+    var ampersand: i64 = index_of(remaining, "&");
+    var mut value_size: i64 = len(remaining);
+    if ampersand >= 0 {
+        value_size = ampersand;
+    }
+    var raw_value: string = substr(remaining, 0, value_size);
+    var value: string = decode(raw_value);
+    free(raw_value);
+    free(remaining);
+    free(prefixed_query);
+    free(needle);
+    return value;
+}

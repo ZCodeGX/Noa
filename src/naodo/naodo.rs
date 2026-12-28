@@ -15,6 +15,8 @@ pub struct NaodoChecker {
     copy_variables: HashSet<String>,
     loop_entry_resources: Vec<HashSet<String>>,
     aggregate_counter: usize,
+    /// Posición (línea, columna) de la sentencia/declaración en curso.
+    current_pos: Option<(usize, usize)>,
 }
 
 impl NaodoChecker {
@@ -27,7 +29,13 @@ impl NaodoChecker {
             copy_variables: HashSet::new(),
             loop_entry_resources: Vec::new(),
             aggregate_counter: 0,
+            current_pos: None,
         }
+    }
+
+    /// Posición de la sentencia/declaración en curso al fallar la verificación.
+    pub fn current_position(&self) -> Option<(usize, usize)> {
+        self.current_pos
     }
 
     pub fn check_program(&mut self, program: &Program) -> Result<(), String> {
@@ -58,9 +66,20 @@ impl NaodoChecker {
     }
 
     fn check_declaration(&mut self, decl: &Declaration) -> Result<(), String> {
+        let saved = self.current_pos;
+        self.current_pos = Some(decl.position());
+        let result = self.check_declaration_inner(decl);
+        if result.is_ok() {
+            self.current_pos = saved;
+        }
+        result
+    }
+
+    fn check_declaration_inner(&mut self, decl: &Declaration) -> Result<(), String> {
         match decl {
             Declaration::Function(func) => self.check_function(func),
             Declaration::Variable(var) => self.check_var_decl(var),
+            Declaration::Constant(_) => Ok(()),
             Declaration::Struct(_) | Declaration::Enum(_) => Ok(()),
         }
     }
@@ -101,10 +120,22 @@ impl NaodoChecker {
     }
 
     fn check_statement(&mut self, stmt: &Statement) -> Result<(), String> {
+        let saved = self.current_pos;
+        if let Some(pos) = stmt.position() {
+            self.current_pos = Some(pos);
+        }
+        let result = self.check_statement_inner(stmt);
+        if result.is_ok() {
+            self.current_pos = saved;
+        }
+        result
+    }
+
+    fn check_statement_inner(&mut self, stmt: &Statement) -> Result<(), String> {
         match stmt {
             Statement::VarDecl(var) => self.check_var_decl(var),
 
-            Statement::Assignment { target, value } => self.check_assignment(target, value),
+            Statement::Assignment { target, value, .. } => self.check_assignment(target, value),
 
             Statement::Expression(expr) => self.check_expression(expr),
 

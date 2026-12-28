@@ -1,0 +1,10 @@
+import Lib::print;
+import Lib::random;
+
+fn main() {
+    random.seed(1234);
+
+    var die: i64 = random.randint(1, 6);
+    var sample: float = random.random();
+    print("dado=", die, " muestra=", sample, "\n");
+}

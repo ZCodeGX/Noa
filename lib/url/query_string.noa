@@ -1,0 +1,12 @@
+import Lib::len;
+import Lib::str::index_of;
+import Lib::str::substr;
+
+pub fn query_string(borrow raw_url: string) -> string {
+    var query_at: i64 = index_of(raw_url, "?");
+    if query_at < 0 {
+        return substr(raw_url, 0, 0);
+    }
+    var start: i64 = query_at + 1;
+    return substr(raw_url, start, len(raw_url) - start);
+}

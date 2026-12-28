@@ -219,6 +219,8 @@ fn parse_struct(text: &str, line: usize) -> Result<StructDecl, NcParseError> {
     Ok(StructDecl {
         name: require_identifier(name, line, "nombre de struct")?.to_string(),
         fields,
+        line,
+        col: 1,
     })
 }
 
@@ -254,6 +256,8 @@ fn parse_enum(text: &str, line: usize) -> Result<EnumDecl, NcParseError> {
     Ok(EnumDecl {
         name: require_identifier(name, line, "nombre de enum")?.to_string(),
         variants,
+        line,
+        col: 1,
     })
 }
 

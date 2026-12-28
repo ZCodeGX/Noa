@@ -1,0 +1,5 @@
+extern "C" fn noa_ncgame_drv_quit();
+
+pub fn quit() {
+    noa_ncgame_drv_quit();
+}

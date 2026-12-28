@@ -1,0 +1,15 @@
+import Lib::print;
+import Lib::zgx;
+
+fn main() {
+    var window: string = zgx.window("Ejemplo zgx", 480, 240);
+    var error: string = zgx.last_error();
+    if error != "" {
+        print(error, "\n");
+        return;
+    }
+
+    zgx.label(window, "Hola desde Noa", 20, 20);
+    zgx.render(window);
+    zgx.close(window);
+}

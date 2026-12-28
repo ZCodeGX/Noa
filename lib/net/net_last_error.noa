@@ -1,0 +1,4 @@
+extern "C" fn noa_net_last_error() -> string;
+pub fn net_last_error() -> string {
+    return noa_net_last_error();
+}

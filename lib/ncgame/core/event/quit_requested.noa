@@ -1,0 +1,5 @@
+extern "C" fn noa_ncgame_drv_quit_requested() -> bool;
+
+pub fn quit_requested() -> bool {
+    return noa_ncgame_drv_quit_requested();
+}

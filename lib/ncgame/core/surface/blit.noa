@@ -1,0 +1,7 @@
+extern "C" fn noa_ncgame_drv_tex_blit(
+    handle: i64, x: i64, y: i64, width: i64, height: i64
+);
+
+pub fn blit(handle: i64, x: i64, y: i64, width: i64, height: i64) {
+    noa_ncgame_drv_tex_blit(handle, x, y, width, height);
+}

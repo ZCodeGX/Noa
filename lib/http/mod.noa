@@ -1,0 +1,193 @@
+import Lib::len;
+import Lib::free;
+extern "C" fn noa_http_response(status: i64, status_text: string, content_type: string, body: string) -> string;
+extern "C" fn noa_http_last_error() -> string;
+import Lib::str::concat;
+import Lib::str::index_of;
+import Lib::str::lower;
+import Lib::str::substr;
+import Lib::str::trim;
+
+pub fn parse_request(borrow raw: string) -> bool {
+    var line_end: i64 = index_of(raw, "\r\n");
+    var header_end: i64 = index_of(raw, "\r\n\r\n");
+    if (line_end < 0) or (header_end < 0) {
+        return false;
+    }
+
+    var line: string = substr(raw, 0, line_end);
+    var first_space: i64 = index_of(line, " ");
+    if first_space <= 0 {
+        free(line);
+        return false;
+    }
+
+    var tail: string = substr(line, first_space + 1, len(line) - first_space - 1);
+    var second_space: i64 = index_of(tail, " ");
+    if second_space <= 0 {
+        free(line);
+        free(tail);
+        return false;
+    }
+
+    var method_name: string = substr(line, 0, first_space);
+    var target: string = substr(tail, 0, second_space);
+    var version: string = substr(tail, second_space + 1, len(tail) - second_space - 1);
+    var valid: bool = (len(method_name) > 0) and (len(target) > 0) and
+        ((version == "HTTP/1.0") or (version == "HTTP/1.1"));
+    free(method_name);
+    free(target);
+    free(version);
+    free(line);
+    free(tail);
+    return valid;
+}
+
+pub fn method(borrow raw: string) -> string {
+    var line_end: i64 = index_of(raw, "\r\n");
+    if line_end < 0 {
+        return substr(raw, 0, 0);
+    }
+    var line: string = substr(raw, 0, line_end);
+    var first_space: i64 = index_of(line, " ");
+    if first_space <= 0 {
+        free(line);
+        return substr(raw, 0, 0);
+    }
+    var result: string = substr(line, 0, first_space);
+    free(line);
+    return result;
+}
+
+pub fn path(borrow raw: string) -> string {
+    var line_end: i64 = index_of(raw, "\r\n");
+    if line_end < 0 {
+        return substr(raw, 0, 0);
+    }
+    var line: string = substr(raw, 0, line_end);
+    var first_space: i64 = index_of(line, " ");
+    if first_space < 0 {
+        free(line);
+        return substr(raw, 0, 0);
+    }
+    var tail: string = substr(line, first_space + 1, len(line) - first_space - 1);
+    var second_space: i64 = index_of(tail, " ");
+    if second_space <= 0 {
+        free(line);
+        free(tail);
+        return substr(raw, 0, 0);
+    }
+    var target: string = substr(tail, 0, second_space);
+    var query: i64 = index_of(target, "?");
+    var mut result: string = "";
+    if query >= 0 {
+        result = substr(target, 0, query);
+    } else {
+        result = substr(target, 0, len(target));
+    }
+    free(target);
+    free(line);
+    free(tail);
+    return result;
+}
+
+pub fn body(borrow raw: string) -> string {
+    var header_end: i64 = index_of(raw, "\r\n\r\n");
+    if header_end < 0 {
+        return substr(raw, 0, 0);
+    }
+    return substr(raw, header_end + 4, len(raw) - header_end - 4);
+}
+
+pub fn header(borrow raw: string, borrow name: string) -> string {
+    var request_line_end: i64 = index_of(raw, "\r\n");
+    var header_end: i64 = index_of(raw, "\r\n\r\n");
+    if (request_line_end < 0) or (header_end < 0) {
+        return substr(raw, 0, 0);
+    }
+    var headers: string = substr(raw, request_line_end + 2, header_end - request_line_end - 2);
+    var lower_headers: string = lower(headers);
+    var lower_name: string = lower(name);
+    var needle: string = concat(lower_name, ":");
+    var line_needle: string = concat("\r\n", needle);
+    var found: i64 = index_of(lower_headers, line_needle);
+    var mut value_start: i64 = 0;
+    if found >= 0 {
+        value_start = found + len(line_needle);
+    } else {
+        var first_header: string = substr(lower_headers, 0, len(needle));
+        var found_first: bool = first_header == needle;
+        free(first_header);
+        if found_first {
+            value_start = len(needle);
+        } else {
+            free(headers);
+            free(lower_headers);
+            free(lower_name);
+            free(needle);
+            free(line_needle);
+            return substr(raw, 0, 0);
+        }
+    }
+
+    if len(lower_headers) < value_start {
+        free(headers);
+        free(lower_headers);
+        free(lower_name);
+        free(needle);
+        free(line_needle);
+        return substr(raw, 0, 0);
+    }
+
+    var remaining: string = substr(headers, value_start, len(headers) - value_start);
+    var line_end: i64 = index_of(remaining, "\r\n");
+    var mut value_size: i64 = len(remaining);
+    if line_end >= 0 {
+        value_size = line_end;
+    }
+    var raw_value: string = substr(remaining, 0, value_size);
+    var value: string = trim(raw_value);
+    free(raw_value);
+    free(remaining);
+    free(headers);
+    free(lower_headers);
+    free(lower_name);
+    free(needle);
+    free(line_needle);
+    return value;
+}
+
+pub fn status_text(status: i64) -> string {
+    if status == 200 { return "OK"; }
+    if status == 201 { return "Created"; }
+    if status == 204 { return "No Content"; }
+    if status == 400 { return "Bad Request"; }
+    if status == 404 { return "Not Found"; }
+    if status == 405 { return "Method Not Allowed"; }
+    if status == 500 { return "Internal Server Error"; }
+    return "Unknown";
+}
+
+pub fn response(status: i64, borrow content_type: string, borrow response_body: string) -> string {
+    return noa_http_response(status, status_text(status), content_type, response_body);
+}
+
+pub fn last_error() -> string {
+    return noa_http_last_error();
+}
+
+pub fn ok_text(borrow text: string) -> string {
+    return response(200, "text/plain; charset=utf-8", text);
+}
+
+pub fn ok_json(borrow json: string) -> string {
+    return response(200, "application/json", json);
+}
+
+pub fn not_found(borrow text: string) -> string {
+    return response(404, "text/plain; charset=utf-8", text);
+}
+
+pub fn bad_request(borrow text: string) -> string {
+    return response(400, "text/plain; charset=utf-8", text);
+}

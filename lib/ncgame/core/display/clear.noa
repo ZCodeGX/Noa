@@ -1,0 +1,5 @@
+extern "C" fn noa_ncgame_drv_clear(r: i64, g: i64, b: i64);
+
+pub fn clear(r: i64, g: i64, b: i64) {
+    noa_ncgame_drv_clear(r, g, b);
+}

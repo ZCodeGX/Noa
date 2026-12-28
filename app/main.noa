@@ -1,0 +1,13 @@
+// Testeo del lenguje NOA
+import Lib::print;
+
+fn saludo(mesag:string) {
+    
+    print("Hola ", mesag, "\n");
+}
+
+fn main(){
+    
+    saludo("Amine");
+
+}

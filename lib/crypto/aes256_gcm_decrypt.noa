@@ -1,0 +1,13 @@
+extern "C" fn noa_crypto_aes256_gcm_decrypt_string(
+    key_hex: string,
+    blob_hex: string,
+    aad: string
+) -> string;
+
+pub fn aes256_gcm_decrypt(
+    borrow key_hex: string,
+    borrow blob_hex: string,
+    borrow aad: string
+) -> string {
+    return noa_crypto_aes256_gcm_decrypt_string(key_hex, blob_hex, aad);
+}

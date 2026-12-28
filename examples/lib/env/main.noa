@@ -1,0 +1,14 @@
+import Lib::dict;
+import Lib::env;
+import Lib::free;
+import Lib::print;
+
+fn main() {
+    var settings: string = env.load_text("MODO=demo\nPUERTO=8080");
+    var port: string = env.get_or(settings, "PUERTO", "3000");
+
+    print("puerto=", port, "\n");
+
+    free(port);
+    dict.destroy(settings);
+}

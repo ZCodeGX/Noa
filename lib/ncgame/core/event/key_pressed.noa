@@ -1,0 +1,5 @@
+extern "C" fn noa_ncgame_drv_key_pressed(code: i64) -> bool;
+
+pub fn key_pressed(code: i64) -> bool {
+    return noa_ncgame_drv_key_pressed(code);
+}

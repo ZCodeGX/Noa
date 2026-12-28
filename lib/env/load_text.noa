@@ -1,0 +1,26 @@
+import Lib::dict::dict_new;
+import Lib::env::parse_line;
+import Lib::free;
+import Lib::len;
+import Lib::str::ord;
+import Lib::str::substr;
+
+pub fn load_text(borrow content: string) -> string {
+    var table: string = dict_new();
+    var total: i64 = len(content);
+    var mut line_start: i64 = 0;
+    for position in 0..total {
+        if ord(content, position) == 10 {
+            var line: string = substr(content, line_start, position - line_start);
+            parse_line(table, line);
+            free(line);
+            line_start = position + 1;
+        }
+    }
+    if line_start < total {
+        var final_line: string = substr(content, line_start, total - line_start);
+        parse_line(table, final_line);
+        free(final_line);
+    }
+    return table;
+}

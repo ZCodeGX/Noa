@@ -163,6 +163,11 @@ long long noa_sys_cmd(const char *command) {
     return status;
 }
 
+void noa_sys_clear(void) {
+    fputs("\033[2J\033[H", stdout);
+    fflush(stdout);
+}
+
 void noa_sys_mkdir(const char *path) {
     mkdir(path, 0755);
 }

@@ -292,7 +292,7 @@ impl NCLowerer {
                     });
                 }
             }
-            Statement::Assignment { target, value } => {
+            Statement::Assignment { target, value, .. } => {
                 let target_type = self.variables.get(target).cloned().unwrap_or(Type::I64);
                 let internal_name = self
                     .variable_slots

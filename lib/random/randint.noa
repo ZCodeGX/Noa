@@ -1,0 +1,4 @@
+extern "C" fn noa_random_randint(a: i64, b: i64) -> i64;
+pub fn randint(a: i64, b: i64) -> i64 {
+    return noa_random_randint(a, b);
+}

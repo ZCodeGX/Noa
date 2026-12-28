@@ -73,6 +73,25 @@ fn main() {
     );
 }
 
+#[test]
+fn sys_clear_emits_terminal_clear_sequence() {
+    let project = TestProject::new();
+    let output = project.compile(
+        r#"import Lib::sys;
+fn main() {
+    clear();
+}"#,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let run = Command::new(project.binary()).output().unwrap();
+    assert!(run.status.success());
+    assert_eq!(run.stdout, b"\x1b[2J\x1b[H");
+}
+
 fn analyze(source: &str) -> Result<(), String> {
     let mut parser = Parser::new(Lexer::new(source));
     let program = parser.parse_program()?;
@@ -176,6 +195,7 @@ fn token_kind_name(token: &Token) -> &'static str {
     match token {
         Token::Fn => "Fn",
         Token::Var => "Var",
+        Token::Const => "Const",
         Token::Struct => "Struct",
         Token::Enum => "Enum",
         Token::If => "If",

@@ -10,6 +10,25 @@ The project is under active development and is not production-ready. In particul
 - Clang
 - SDL2 and SDL2_ttf development libraries only when using `Lib::zgx` (the windowing module)
 
+## Install from a checkout
+
+From the repository root, install both command names with:
+
+```sh
+cargo install --path .
+```
+
+Cargo installs `noa` and `noac` in `~/.cargo/bin`; make sure that directory is
+on `PATH`. The standard library is embedded in the installed executables and
+extracted to the user's data directory on first use, so `NOA_LIB` is not
+required.
+
+To scaffold a Hello World project in the current directory, run `noa new`.
+It creates `noa.toml` and `src/main.noa` without making a new project folder.
+From a project directory, `noa build` compiles every manifest target and
+`noa run` builds and runs its only binary; use `noa run --bin NAME` when there
+are multiple binaries.
+
 ## Build and test
 
 ```sh
@@ -25,6 +44,11 @@ cargo run -- run path/to/program.noa
 ```
 
 The standard library is in `lib/`; its functions are loaded explicitly with `import Lib::...;`.
+
+## Examples
+
+Browse [examples/](examples/README.md) for programs using the standard
+libraries and C FFI.
 
 ## License
 

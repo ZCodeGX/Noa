@@ -1,0 +1,4 @@
+extern "C" fn noa_random_randrange(start: i64, stop: i64) -> i64;
+pub fn randrange(start: i64, stop: i64) -> i64 {
+    return noa_random_randrange(start, stop);
+}

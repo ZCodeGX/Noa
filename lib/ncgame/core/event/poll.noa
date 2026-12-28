@@ -1,0 +1,5 @@
+extern "C" fn noa_ncgame_drv_poll();
+
+pub fn poll() {
+    noa_ncgame_drv_poll();
+}

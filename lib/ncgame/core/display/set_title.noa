@@ -1,0 +1,5 @@
+extern "C" fn noa_ncgame_drv_set_title(title: string);
+
+pub fn set_title(title: string) {
+    noa_ncgame_drv_set_title(title);
+}

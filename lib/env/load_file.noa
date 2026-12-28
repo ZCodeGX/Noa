@@ -1,0 +1,10 @@
+import Lib::free;
+import Lib::env::load_text;
+import Lib::io::read_text;
+
+pub fn load_file(borrow path: string) -> string {
+    var content: string = read_text(path);
+    var table: string = load_text(content);
+    free(content);
+    return table;
+}

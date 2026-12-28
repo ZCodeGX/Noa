@@ -1,0 +1,4 @@
+extern "C" fn noa_random_uniform(a: float, b: float) -> float;
+pub fn uniform(a: float, b: float) -> float {
+    return noa_random_uniform(a, b);
+}

@@ -1,0 +1,5 @@
+extern "C" fn noa_crypto_hex_encode_string(data: string) -> string;
+
+pub fn hex_encode(borrow data: string) -> string {
+    return noa_crypto_hex_encode_string(data);
+}

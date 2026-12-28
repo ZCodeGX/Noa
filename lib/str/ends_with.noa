@@ -1,6 +1,6 @@
 extern "C" fn strlen(text: string) -> i64;
 extern "C" fn noa_str_byte(text: string, index: i64) -> i32;
-pub fn ends_with(text: string, suffix: string) -> bool {
+pub fn ends_with(borrow text: string, borrow suffix: string) -> bool {
     var total: i64 = strlen(text);
     var size: i64 = strlen(suffix);
     if size > total {

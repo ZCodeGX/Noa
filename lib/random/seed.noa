@@ -1,0 +1,4 @@
+extern "C" fn noa_random_seed(seed: i64);
+pub fn seed(seed: i64) {
+    noa_random_seed(seed);
+}
